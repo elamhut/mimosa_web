@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Cabaret</title>
+  <style>
+    body { margin: 0; background: #111; display: flex; justify-content: center; align-items: center; height: 100vh; }
+    #wrap { position: relative; line-height: 0; }
+
+    #modal {
+      display: none; position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      background: #1e1e1e; border: 1px solid #555;
+      padding: 20px 24px; min-width: 200px;
+      font-family: monospace; color: #eee;
+      z-index: 10; border-radius: 4px;
+      box-shadow: 0 4px 24px rgba(0,0,0,0.75);
+    }
+    #modal h3 { margin: 0 0 14px; font-size: 13px; color: #999; text-transform: uppercase; letter-spacing: 1px; font-weight: normal; }
+    #modal-btns button {
+      display: block; width: 100%; margin: 5px 0;
+      padding: 8px 16px; border: none; border-radius: 3px;
+      font: bold 14px monospace; cursor: pointer; text-align: left;
+    }
+    #modal-btns button:hover { filter: brightness(1.15); }
+    #modal-cancel {
+      margin-top: 14px; width: 100%;
+      background: #333; color: #bbb; border: 1px solid #555;
+      padding: 6px 14px; font: 12px monospace; cursor: pointer; border-radius: 3px;
+    }
+    #modal-cancel:hover { background: #444; }
+
+    #panel {
+      position: absolute; bottom: 8px; left: 8px;
+      background: rgba(0,0,0,0.65); padding: 8px 12px;
+      font-family: monospace; font-size: 12px; color: #ccc;
+      border-radius: 4px; line-height: 1.9; pointer-events: none;
+    }
+    #earnings {
+      position: absolute; top: 8px; right: 8px;
+      background: rgba(0,0,0,0.65); padding: 6px 14px;
+      font-family: monospace; font-size: 14px; font-weight: bold; color: #e0cc80;
+      border-radius: 4px; pointer-events: none;
+    }
+    #timer {
+      position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+      background: rgba(0,0,0,0.65); padding: 6px 16px;
+      font-family: monospace; font-size: 16px; font-weight: bold; color: #eee;
+      border-radius: 4px; pointer-events: none; white-space: nowrap;
+    }
+
+    #end-overlay {
+      display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(0,0,0,0.88);
+      flex-direction: column; align-items: center; justify-content: center;
+      z-index: 20; font-family: monospace; text-align: center;
+    }
+    #end-overlay h2 { margin: 0 0 12px; font-size: 22px; color: #e0cc80; letter-spacing: 3px; font-weight: normal; }
+    #end-grade      { font-size: 80px; font-weight: bold; color: #fff; line-height: 1; margin: 0 0 10px; }
+    #end-earnings   { font-size: 20px; color: #e0cc80; margin: 0 0 28px; }
+    #end-btn {
+      font: bold 15px monospace; padding: 10px 30px;
+      background: #333; color: #eee; border: 1px solid #666;
+      cursor: pointer; border-radius: 4px;
+    }
+    #end-btn:hover { background: #444; }
+
+    #charm-popup {
+      display: none; position: absolute;
+      background: #1e1e1e; border: 1px solid #555;
+      padding: 6px 8px; font-family: monospace;
+      z-index: 10; border-radius: 4px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.75);
+      transform: translateX(-50%);
+    }
+    #charm-popup button {
+      display: block; width: 100%; margin: 3px 0;
+      padding: 5px 12px; border: none; border-radius: 3px;
+      font: 12px monospace; cursor: pointer; text-align: left;
+      background: #333; color: #eee;
+    }
+    #charm-popup button:hover { background: #444; }
+  </style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c" width="800" height="600"></canvas>
+
+  <div id="modal">
+    <h3>Assign Hostess</h3>
+    <div id="modal-btns"></div>
+    <button id="modal-cancel" onclick="closeModal()">Cancel</button>
+  </div>
+
+  <div id="charm-popup"></div>
+  <div id="panel"></div>
+  <div id="earnings">¥0</div>
+  <div id="timer">5:00</div>
+
+  <div id="end-overlay">
+    <h2>NIGHT OVER</h2>
+    <div id="end-grade">S</div>
+    <div id="end-earnings">¥0</div>
+    <button id="end-btn" onclick="resetGame()">▶ Play Again</button>
+  </div>
+</div>
+<script>
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  const W = 800, H = 600;
+  const WALL          = 40;
+  const SPEED         = 150;
+  const R             = 14;
+  const GUEST_R       = 9;
+  const HOSTESS_R     = 9;
+  const HOSTESS_SPEED = 80;
+  const SPAWN_INTERVAL  = 20;
+  const PREP_DURATION   = 7;
+  const BILL_DURATION   = 2;
+  const CLEAN_DURATION  = 4;
+  const SESSION_LENGTH  = 300; // 5 minutes
+  const GUEST_COLORS   = ['#e05a5a', '#5aa0e0', '#e0a05a', '#a05ae0', '#5ae0a0'];
+  const HOSTESS_NAMES  = ['Yuki', 'Hana', 'Mika', 'Sora'];
+  const CHARM_TOPICS   = ['Joke', 'Business', 'Life', 'Compliment'];
+
+  // ── World ────────────────────────────────────────────────────────────────
+  const obstacles = [
+    { x: 40,  y: 220, w: 60,  h: 160, color: '#6b3a2a', label: 'BAR',   type: 'bar' },
+    // Row 1 — three tables, 60 px gaps between them
+    { x: 170, y: 170, w: 80,  h: 80,  color: '#4a3828', label: 'TABLE', type: 'table', occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false, guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null, dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false },
+    { x: 310, y: 170, w: 80,  h: 80,  color: '#4a3828', label: 'TABLE', type: 'table', occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false, guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null, dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false },
+    { x: 450, y: 170, w: 80,  h: 80,  color: '#4a3828', label: 'TABLE', type: 'table', occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false, guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null, dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false },
+    // Row 2 — two tables centred under row 1, 100 px vertical gap
+    { x: 240, y: 350, w: 80,  h: 80,  color: '#4a3828', label: 'TABLE', type: 'table', occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false, guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null, dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false },
+    { x: 380, y: 350, w: 80,  h: 80,  color: '#4a3828', label: 'TABLE', type: 'table', occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false, guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null, dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false },
+  ];
+
+  const zones = [
+    { x: 620, y: 440, w: 140, h: 120, fill: 'rgba(80,160,80,0.18)',  border: '#4a8a4a', label: 'STAFF' },
+    { x: 350, y: 40,  w: 100, h: 40,  fill: 'rgba(200,220,80,0.40)', border: '#aacc44', label: 'ENTRANCE' },
+  ];
+
+  const hostesses = [
+    { name: 'Yuki', color: '#ff9eb5', x: 650, y: 470, homeX: 650, homeY: 470, status: 'idle', target: null, hint: null, hintTimer: 0, hintRollTimer: 0 },
+    { name: 'Hana', color: '#ffcb8e', x: 710, y: 470, homeX: 710, homeY: 470, status: 'idle', target: null, hint: null, hintTimer: 0, hintRollTimer: 0 },
+    { name: 'Mika', color: '#b5d8ff', x: 650, y: 530, homeX: 650, homeY: 530, status: 'idle', target: null, hint: null, hintTimer: 0, hintRollTimer: 0 },
+    { name: 'Sora', color: '#c8b5ff', x: 710, y: 530, homeX: 710, homeY: 530, status: 'idle', target: null, hint: null, hintTimer: 0, hintRollTimer: 0 },
+  ];
+
+  // ── State ────────────────────────────────────────────────────────────────
+  const player    = { x: 200, y: 300 };
+  let queue       = [];
+  let escorting   = null;
+  let spawnTimer  = SPAWN_INTERVAL;
+  let colorIdx    = 0;
+  let last        = null;
+  let modalTable  = null;
+  let earnings    = 0;
+
+  let charmPopupTable = null;
+  let drinkOrderTable = null, drinkOrderTimer = 30 + Math.random() * 30;
+  let prepProgress  = 0,    prepLocked     = false, hasTray = false;
+  let billTable     = null,  billProgress   = 0;
+  let cleanTable    = null,  cleanProgress  = 0;
+
+  let gamePhase    = 'playing'; // 'playing' | 'ending' | 'done'
+  let sessionTimer = SESSION_LENGTH;
+  let lastTimerSec = -1;        // for throttling DOM update
+
+  // ── DOM ──────────────────────────────────────────────────────────────────
+  function refreshPanel() {
+    document.getElementById('panel').innerHTML =
+      hostesses.map(h =>
+        `<div><span style="color:${h.color}">●</span> ${h.name} — ${h.status}</div>`
+      ).join('');
+  }
+
+  function updateEarnings() {
+    document.getElementById('earnings').textContent = `¥${earnings}`;
+  }
+
+  function updateTimerDisplay() {
+    const el = document.getElementById('timer');
+    if (gamePhase === 'done') { el.style.display = 'none'; return; }
+    el.style.display = '';
+
+    if (gamePhase === 'ending') {
+      el.textContent = 'TIME UP';
+      el.style.color = '#ff4444';
+      return;
+    }
+
+    const sec = Math.ceil(sessionTimer);
+    if (sec !== lastTimerSec) {
+      lastTimerSec = sec;
+      const m = Math.floor(sessionTimer / 60);
+      const s = Math.floor(sessionTimer % 60);
+      el.textContent = `${m}:${s.toString().padStart(2, '0')}`;
+    }
+
+    if (sessionTimer <= 30) {
+      el.style.color = Math.floor(performance.now() / 400) % 2 === 0 ? '#ff3333' : '#ff8888';
+    } else {
+      el.style.color = '#eee';
+    }
+  }
+
+  function openModal(table) {
+    modalTable = table;
+    const idle = hostesses.filter(h => h.status === 'idle');
+    const btns = document.getElementById('modal-btns');
+    btns.innerHTML = '';
+    if (idle.length === 0) {
+      btns.innerHTML = '<p style="color:#777;margin:0 0 4px;">No idle hostesses</p>';
+    } else {
+      idle.forEach(h => {
+        const btn = document.createElement('button');
+        btn.textContent = h.name;
+        btn.style.background = h.color;
+        btn.style.color = '#111';
+        btn.onclick = () => assignHostess(h, table);
+        btns.appendChild(btn);
+      });
+    }
+    document.getElementById('modal').style.display = 'block';
+  }
+
+  function closeModal() {
+    modalTable = null;
+    document.getElementById('modal').style.display = 'none';
+  }
+
+  const CHARM_OPTIONS = [
+    { label: 'Tell a Joke',       topic: 'Joke' },
+    { label: 'Talk Business',     topic: 'Business' },
+    { label: 'Talk about Life',   topic: 'Life' },
+    { label: 'Compliment Client', topic: 'Compliment' },
+  ];
+
+  function openCharmPopup(table) {
+    charmPopupTable = table;
+    const popup = document.getElementById('charm-popup');
+    popup.innerHTML = '';
+    CHARM_OPTIONS.forEach(({ label, topic }) => {
+      const btn = document.createElement('button');
+      btn.textContent = label;
+      btn.onclick = () => resolveCharm(topic);
+      popup.appendChild(btn);
+    });
+    popup.style.left = (table.x + table.w / 2) + 'px';
+    popup.style.top  = Math.max(46, table.y - 115) + 'px';
+    popup.style.display = 'block';
+  }
+
+  function closeCharmPopup() {
+    charmPopupTable = null;
+    document.getElementById('charm-popup').style.display = 'none';
+  }
+
+  function resolveCharm(topic) {
+    const table = charmPopupTable;
+    closeCharmPopup();
+    if (!table) return;
+    const correct = topic === table.prefTopic;
+    if (correct) {
+      table.mood = Math.min(100, table.mood + 35);
+      earnings += 80; updateEarnings();
+      table.charmFlashCorrect = true;
+    } else {
+      table.mood = Math.min(100, table.mood + 8);
+      table.charmFlashCorrect = false;
+    }
+    table.charmFlashTimer = 2;
+    table.charmCooldown = 8;
+    // If charm pushed mood above 20, clear danger
+    if (table.dangerTimer !== null && table.mood > 20) table.dangerTimer = null;
+  }
+
+  function assignHostess(hostess, table) {
+    hostess.status = 'walking';
+    hostess.target = table;
+    closeModal();
+    refreshPanel();
+  }
+
+  function getGrade(e) {
+    if (e >= 3500) return 'S';
+    if (e >= 2500) return 'A';
+    if (e >= 1500) return 'B';
+    if (e >= 700)  return 'C';
+    return 'D';
+  }
+
+  function showEndOverlay() {
+    if (gamePhase === 'done') return;
+    gamePhase = 'done';
+    document.getElementById('end-grade').textContent    = getGrade(earnings);
+    document.getElementById('end-earnings').textContent = `Total: ¥${earnings}`;
+    document.getElementById('end-overlay').style.display = 'flex';
+    updateTimerDisplay();
+  }
+
+  function resetGame() {
+    for (const o of obstacles) {
+      if (o.type === 'table') {
+        o.occupied = false; o.mood = 100; o.abandoned = false;
+        o.billReady = false; o.dirty = false;
+        o.guestTimer = null; o.extendFlash = 0;
+        o.prefHostess = null; o.prefTopic = null; o.dangerTimer = null;
+        o.charmCooldown = 0; o.charmFlashTimer = 0; o.charmFlashCorrect = false;
+      }
+    }
+    hostesses.forEach(h => {
+      h.x = h.homeX; h.y = h.homeY; h.status = 'idle'; h.target = null;
+      h.hint = null; h.hintTimer = 0; h.hintRollTimer = 0;
+    });
+    player.x = 200; player.y = 300;
+    queue = []; escorting = null;
+    spawnTimer = SPAWN_INTERVAL; colorIdx = 0;
+    earnings = 0;
+    charmPopupTable = null;
+    drinkOrderTable = null; drinkOrderTimer = 30 + Math.random() * 30;
+    prepProgress = 0;   prepLocked     = false; hasTray = false;
+    billTable = null;   billProgress   = 0;
+    cleanTable = null;  cleanProgress  = 0;
+    modalTable = null;
+    gamePhase = 'playing'; sessionTimer = SESSION_LENGTH; lastTimerSec = -1;
+    document.getElementById('end-overlay').style.display = 'none';
+    document.getElementById('modal').style.display = 'none';
+    closeCharmPopup();
+    updateEarnings(); refreshPanel(); updateTimerDisplay();
+  }
+
+  // ── Input ─────────────────────────────────────────────────────────────────
+  const keys = {};
+  window.addEventListener('keydown', e => {
+    keys[e.key.toLowerCase()] = true;
+    e.preventDefault();
+    if (e.key.toLowerCase() === 'e') handleE();
+    if (e.key === 'Escape' && modalTable) closeModal();
+    if (e.key === 'Escape' && charmPopupTable) closeCharmPopup();
+  });
+  window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+  function distToRect(px, py, rx, ry, rw, rh) {
+    const cx = Math.max(rx, Math.min(rx + rw, px));
+    const cy = Math.max(ry, Math.min(ry + rh, py));
+    return Math.hypot(px - cx, py - cy);
+  }
+
+  const NONE = Object.freeze({ nearEntrance: false, seatTarget: null, assignTarget: null,
+                                charmTarget: null, nearBar: false, deliverTarget: null,
+                                billTarget: null, cleanTarget: null });
+
+  function getContext() {
+    if (modalTable || charmPopupTable || gamePhase === 'done') return NONE;
+
+    const ez  = zones[1];
+    const bar = obstacles[0];
+
+    const nearEntrance = !escorting && queue.length > 0 && gamePhase === 'playing' &&
+      distToRect(player.x, player.y, ez.x, ez.y, ez.w, ez.h) < 50;
+
+    let seatTarget = null;
+    if (escorting && gamePhase === 'playing') {
+      for (const o of obstacles) {
+        if (o.type === 'table' && !o.occupied &&
+            distToRect(player.x, player.y, o.x, o.y, o.w, o.h) < 30) {
+          seatTarget = o; break;
+        }
+      }
+    }
+
+    let assignTarget = null, charmTarget = null;
+    if (!escorting) {
+      for (const o of obstacles) {
+        if (o.type === 'table' && o.occupied && !o.abandoned && !o.billReady &&
+            distToRect(player.x, player.y, o.x, o.y, o.w, o.h) < 30) {
+          if (gamePhase === 'playing' && !hostesses.some(h => h.target === o)) assignTarget = o;
+          if (hostesses.some(h => h.target === o && h.status === 'serving') && o.charmCooldown === 0)
+            charmTarget = o;
+          break;
+        }
+      }
+    }
+
+    const nearBar = !hasTray && !prepLocked && !!drinkOrderTable && !escorting &&
+      gamePhase !== 'done' &&
+      distToRect(player.x, player.y, bar.x, bar.y, bar.w, bar.h) < 30;
+
+    let deliverTarget = null;
+    if (hasTray && drinkOrderTable && !escorting &&
+        distToRect(player.x, player.y, drinkOrderTable.x, drinkOrderTable.y,
+                   drinkOrderTable.w, drinkOrderTable.h) < 30) {
+      deliverTarget = drinkOrderTable;
+    }
+
+    let billTarget = null, cleanTarget = null;
+    if (!prepLocked) {
+      for (const o of obstacles) {
+        if (o.type === 'table' && o.billReady &&
+            distToRect(player.x, player.y, o.x, o.y, o.w, o.h) < 30) {
+          billTarget = o; break;
+        }
+      }
+      if (!billTarget) {
+        for (const o of obstacles) {
+          if (o.type === 'table' && o.dirty &&
+              distToRect(player.x, player.y, o.x, o.y, o.w, o.h) < 30) {
+            cleanTarget = o; break;
+          }
+        }
+      }
+    }
+
+    return { nearEntrance, seatTarget, assignTarget, charmTarget,
+             nearBar, deliverTarget, billTarget, cleanTarget };
+  }
+
+  // ── Instant E actions ─────────────────────────────────────────────────────
+  function handleE() {
+    if (modalTable || charmPopupTable || prepLocked || gamePhase === 'done') return;
+
+    const { nearEntrance, seatTarget, assignTarget, charmTarget, deliverTarget } = getContext();
+
+    if (deliverTarget) {
+      deliverTarget.mood = Math.min(100, deliverTarget.mood + 30);
+      earnings += 200; updateEarnings();
+      hasTray = false; drinkOrderTable = null;
+      drinkOrderTimer = 30 + Math.random() * 30;
+      return;
+    }
+    if (nearEntrance) {
+      const guest = queue.shift();
+      guest.x = player.x; guest.y = player.y;
+      escorting = guest;
+    } else if (seatTarget) {
+      seatTarget.occupied = true; seatTarget.mood = 100; seatTarget.abandoned = false;
+      seatTarget.prefHostess = escorting.prefHostess;
+      seatTarget.prefTopic   = escorting.prefTopic;
+      seatTarget.guestTimer = 25 + Math.random() * 15; // patience timer: leave if no hostess assigned
+      escorting = null;
+    } else if (escorting) {
+      queue.unshift(escorting);
+      escorting = null;
+    } else if (charmTarget) {
+      openCharmPopup(charmTarget);
+    } else if (assignTarget) {
+      openModal(assignTarget);
+    }
+  }
+
+  // ── Game systems ──────────────────────────────────────────────────────────
+  function spawnGuest() {
+    if (queue.length >= 3) return;
+    queue.push({ color: GUEST_COLORS[colorIdx % GUEST_COLORS.length],
+                 prefHostess: HOSTESS_NAMES[Math.floor(Math.random() * HOSTESS_NAMES.length)],
+                 prefTopic:   CHARM_TOPICS[Math.floor(Math.random() * CHARM_TOPICS.length)] });
+    colorIdx++;
+  }
+
+  function resolveObstacles() {
+    for (const o of obstacles) {
+      const l = o.x - R, r = o.x + o.w + R;
+      const t = o.y - R, b = o.y + o.h + R;
+      if (player.x <= l || player.x >= r || player.y <= t || player.y >= b) continue;
+      const dL = player.x - l, dR = r - player.x;
+      const dT = player.y - t, dB = b - player.y;
+      const m = Math.min(dL, dR, dT, dB);
+      if      (m === dL) player.x = l;
+      else if (m === dR) player.x = r;
+      else if (m === dT) player.y = t;
+      else               player.y = b;
+    }
+  }
+
+  function updateTimer(dt) {
+    if (gamePhase !== 'playing') return;
+    sessionTimer -= dt;
+    if (sessionTimer <= 0) { sessionTimer = 0; startEndPhase(); }
+    updateTimerDisplay();
+  }
+
+  function startEndPhase() {
+    gamePhase = 'ending';
+    queue = []; escorting = null;
+    closeModal();
+    closeCharmPopup();
+
+    for (const o of obstacles) {
+      if (o.type !== 'table') continue;
+      if (o.abandoned) {
+        o.abandoned = false; o.occupied = false;
+        o.dirty = true; o.guestTimer = null;
+      } else if (o.occupied && o.guestTimer === null) {
+        // Occupied but no hostess assigned — give a short departure timer
+        o.guestTimer = 5 + Math.random() * 10;
+      }
+      // occupied tables with an active guestTimer resolve naturally
+    }
+    updateTimerDisplay();
+    checkAllCleared();
+  }
+
+  function checkAllCleared() {
+    if (gamePhase !== 'ending') return;
+    const allClear = obstacles
+      .filter(o => o.type === 'table')
+      .every(o => !o.occupied && !o.billReady);
+    if (allClear) showEndOverlay();
+  }
+
+  function updateGuestTimers(dt) {
+    if (gamePhase === 'done') return;
+    for (const o of obstacles) {
+      if (o.type !== 'table') continue;
+      if (o.extendFlash > 0) o.extendFlash = Math.max(0, o.extendFlash - dt);
+      if (!o.occupied || o.abandoned || o.billReady || o.dirty || o.guestTimer === null) continue;
+      o.guestTimer -= dt;
+      if (o.guestTimer <= 0) {
+        o.guestTimer = null;
+        const serving = hostesses.find(h => h.target === o && h.status === 'serving');
+        if (!serving) {
+          // No hostess — guests lost patience and left without paying
+          const walking = hostesses.find(h => h.target === o);
+          if (walking) { walking.status = 'returning'; walking.target = null; walking.hint = null; refreshPanel(); }
+          o.occupied = false; o.mood = 100;
+          o.prefHostess = null; o.prefTopic = null; o.dangerTimer = null;
+          checkAllCleared();
+        } else if (gamePhase === 'ending' || Math.random() < (serving.name !== o.prefHostess ? 0.9 : 0.5)) {
+          // Hostess present — guests leave → bill ready
+          // (wrong hostess: 90% leave chance; right hostess: 50%; ending phase: always leave)
+          o.billReady = true;
+          o.prefHostess = null; o.prefTopic = null; o.dangerTimer = null;
+          if (drinkOrderTable === o) {
+            drinkOrderTable = null; hasTray = false;
+            prepLocked = false; prepProgress = 0;
+            drinkOrderTimer = 30 + Math.random() * 30;
+          }
+          checkAllCleared();
+        } else {
+          // Hostess present — guests extend stay (playing phase only)
+          earnings += 300; updateEarnings();
+          o.guestTimer = 20 + Math.random() * 25;
+          o.extendFlash = 2.5;
+        }
+      }
+    }
+  }
+
+  function updateMood(dt) {
+    for (const o of obstacles) {
+      if (o.type !== 'table') continue;
+      if ((!o.occupied && !o.billReady) || o.dirty) continue;
+
+      // Mood decay halts once danger starts — 10 s window is the final chance
+      if (o.dangerTimer === null) {
+        const serving = hostesses.find(h => h.target === o && h.status === 'serving');
+        const hasHostess = hostesses.some(h => h.target === o);
+        let rate = hasHostess ? 0.7 : 1.0;
+        if (serving && serving.name !== o.prefHostess) rate = 1.4; // wrong hostess: 2× normal
+        o.mood = Math.max(0, o.mood - rate * dt);
+      }
+
+      // Charm that pushed mood above 20 clears danger
+      if (o.dangerTimer !== null && o.mood > 20) o.dangerTimer = null;
+
+      // Enter danger when mood reaches ≤20 on an active (non-bill, non-abandoned) table
+      if (o.mood <= 20 && o.mood > 0 && o.dangerTimer === null &&
+          o.occupied && !o.abandoned && !o.billReady) {
+        o.dangerTimer = 10;
+      }
+
+      // Tick danger countdown
+      if (o.dangerTimer !== null) {
+        o.dangerTimer -= dt;
+        if (o.dangerTimer <= 0) {
+          // Guest storms out angry — no bill, table dirty
+          o.dangerTimer = null; o.prefHostess = null; o.prefTopic = null; o.guestTimer = null;
+          if (drinkOrderTable === o) {
+            drinkOrderTable = null; hasTray = false;
+            prepLocked = false; prepProgress = 0;
+            drinkOrderTimer = 30 + Math.random() * 30;
+          }
+          const hh = hostesses.find(h => h.target === o);
+          if (hh) { hh.status = 'returning'; hh.target = null; hh.hint = null; refreshPanel(); }
+          o.occupied = false; o.dirty = true;
+          checkAllCleared();
+          continue;
+        }
+      }
+
+      // Mood hit 0 (only reachable when not in danger, since decay halts then)
+      if (o.mood === 0 && !o.abandoned && !o.billReady) {
+        o.guestTimer = null; o.prefHostess = null; o.prefTopic = null;
+        if (drinkOrderTable === o) {
+          drinkOrderTable = null; hasTray = false;
+          prepLocked = false; prepProgress = 0;
+          drinkOrderTimer = 30 + Math.random() * 30;
+        }
+        if (gamePhase === 'playing') {
+          o.abandoned = true;
+        } else if (gamePhase === 'ending') {
+          o.billReady = true;
+          checkAllCleared();
+        }
+      }
+    }
+  }
+
+  function updateCharmCooldowns(dt) {
+    for (const o of obstacles) {
+      if (o.type !== 'table') continue;
+      if (o.charmCooldown > 0)   o.charmCooldown   = Math.max(0, o.charmCooldown   - dt);
+      if (o.charmFlashTimer > 0) o.charmFlashTimer  = Math.max(0, o.charmFlashTimer - dt);
+    }
+  }
+
+  function updateBarPrep(dt) {
+    if (gamePhase === 'done') { prepLocked = false; prepProgress = 0; return; }
+    if (prepLocked) {
+      if (keys['e']) {
+        prepProgress += dt;
+        if (prepProgress >= PREP_DURATION) {
+          hasTray = true; prepLocked = false; prepProgress = 0;
+        }
+      } else { prepLocked = false; prepProgress = 0; }
+      return;
+    }
+    const { nearBar } = getContext();
+    if (keys['e'] && nearBar) { prepLocked = true; prepProgress = 0; }
+  }
+
+  function updateDrinkOrder(dt) {
+    if (gamePhase === 'done' || drinkOrderTable) return;
+    drinkOrderTimer -= dt;
+    if (drinkOrderTimer > 0) return;
+    const eligible = obstacles.filter(o => o.type === 'table' && o.occupied && !o.abandoned);
+    if (eligible.length > 0)
+      drinkOrderTable = eligible[Math.floor(Math.random() * eligible.length)];
+    drinkOrderTimer = 30 + Math.random() * 30;
+  }
+
+  function updateBillAndClean(dt) {
+    if (gamePhase === 'done' || modalTable) {
+      billTable = null; billProgress = 0;
+      cleanTable = null; cleanProgress = 0;
+      return;
+    }
+    const { billTarget, cleanTarget } = getContext();
+    const eHeld = !!keys['e'];
+
+    if (eHeld && billTarget) {
+      cleanTable = null; cleanProgress = 0;
+      if (billTable !== billTarget) { billTable = billTarget; billProgress = 0; }
+      billProgress += dt;
+      if (billProgress >= BILL_DURATION) {
+        const earned = Math.round(500 * (billTable.mood / 100));
+        earnings += earned; updateEarnings();
+        const hh = hostesses.find(h => h.target === billTable);
+        if (hh) { hh.status = 'returning'; hh.target = null; hh.hint = null; refreshPanel(); }
+        billTable.billReady = false; billTable.dirty = true; billTable.occupied = false;
+        billTable = null; billProgress = 0;
+        checkAllCleared();
+      }
+    } else if (eHeld && cleanTarget) {
+      billTable = null; billProgress = 0;
+      if (cleanTable !== cleanTarget) { cleanTable = cleanTarget; cleanProgress = 0; }
+      cleanProgress += dt;
+      if (cleanProgress >= CLEAN_DURATION) {
+        const h = hostesses.find(h => h.target === cleanTable);
+        if (h) { h.status = 'returning'; h.target = null; h.hint = null; refreshPanel(); }
+        cleanTable.occupied = false; cleanTable.mood = 100; cleanTable.abandoned = false;
+        cleanTable.billReady = false; cleanTable.dirty = false;
+        cleanTable.guestTimer = null; cleanTable.extendFlash = 0;
+        cleanTable.prefHostess = null; cleanTable.prefTopic = null; cleanTable.dangerTimer = null;
+        cleanTable = null; cleanProgress = 0;
+        checkAllCleared();
+      }
+    } else {
+      billTable = null; billProgress = 0;
+      cleanTable = null; cleanProgress = 0;
+    }
+  }
+
+  function updateHostesses(dt) {
+    let anyChanged = false;
+    for (const h of hostesses) {
+      if (h.status !== 'walking' && h.status !== 'returning') continue;
+      const tx = h.status === 'returning' ? h.homeX : h.target.x + h.target.w / 2;
+      const ty = h.status === 'returning' ? h.homeY : h.target.y + h.target.h / 2;
+      const dx = tx - h.x, dy = ty - h.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 4) {
+        h.x = tx; h.y = ty;
+        if (h.status === 'walking') {
+          h.status = 'serving';
+          h.target.guestTimer = 20 + Math.random() * 25;
+          // Assign hint: correct if right hostess, otherwise 50% chance of a wrong topic
+          const correct = h.target.prefTopic;
+          if (h.name === h.target.prefHostess || Math.random() < 0.5) {
+            h.hint = correct;
+          } else {
+            const others = CHARM_TOPICS.filter(t => t !== correct);
+            h.hint = others[Math.floor(Math.random() * others.length)];
+          }
+        } else {
+          h.status = 'idle';
+          h.hint = null;
+        }
+        anyChanged = true;
+      } else {
+        h.x += (dx / dist) * HOSTESS_SPEED * dt;
+        h.y += (dy / dist) * HOSTESS_SPEED * dt;
+      }
+    }
+    if (anyChanged) refreshPanel();
+  }
+
+  function updateHints(dt) {
+    for (const h of hostesses) {
+      if (h.status !== 'serving' || !h.hint || !h.target) {
+        h.hintTimer = 0; h.hintRollTimer = 0; continue;
+      }
+      const near = distToRect(player.x, player.y,
+        h.target.x, h.target.y, h.target.w, h.target.h) < 70;
+      if (!near) {
+        h.hintTimer = 0; h.hintRollTimer = 0; continue;
+      }
+      if (h.hintTimer > 0) {
+        h.hintTimer -= dt;
+        if (h.hintTimer <= 0) {
+          h.hintTimer = 0;
+          h.hintRollTimer = 1 + Math.random() * 2; // brief pause before next roll
+        }
+      } else if (h.hintRollTimer > 0) {
+        h.hintRollTimer -= dt;
+      } else {
+        // Roll: lower mood → higher chance (10 % at full mood, 90 % at 0)
+        const chance = 0.1 + (1 - h.target.mood / 100) * 0.8;
+        if (Math.random() < chance) h.hintTimer = 2.5 + Math.random() * 1.5;
+        h.hintRollTimer = 1.5 + Math.random() * 2;
+      }
+    }
+  }
+
+  function update(dt) {
+    updateTimer(dt);
+
+    if (gamePhase === 'playing') {
+      spawnTimer += dt;
+      if (spawnTimer >= SPAWN_INTERVAL) { spawnGuest(); spawnTimer -= SPAWN_INTERVAL; }
+    }
+
+    updateDrinkOrder(dt);
+    updateGuestTimers(dt);
+
+    if (!modalTable && !charmPopupTable && !prepLocked && gamePhase !== 'done') {
+      let dx = 0, dy = 0;
+      if (keys['w']) dy -= 1;
+      if (keys['s']) dy += 1;
+      if (keys['a']) dx -= 1;
+      if (keys['d']) dx += 1;
+      if (dx !== 0 && dy !== 0) { dx /= Math.SQRT2; dy /= Math.SQRT2; }
+      player.x += dx * SPEED * dt;
+      player.y += dy * SPEED * dt;
+      player.x = Math.max(WALL + R, Math.min(W - WALL - R, player.x));
+      player.y = Math.max(WALL + R, Math.min(H - WALL - R, player.y));
+      resolveObstacles();
+    }
+
+    if (escorting) {
+      const f = Math.min(dt * 8, 1);
+      escorting.x += (player.x - escorting.x) * f;
+      escorting.y += (player.y - escorting.y) * f;
+    }
+
+    updateMood(dt);
+    updateBarPrep(dt);
+    updateCharmCooldowns(dt);
+    updateBillAndClean(dt);
+    updateHostesses(dt);
+    updateHints(dt);
+  }
+
+  // ── Draw helpers ──────────────────────────────────────────────────────────
+  function drawLabel(text, x, y, w, h, color) {
+    ctx.save();
+    ctx.fillStyle = color || 'rgba(255,255,255,0.72)';
+    ctx.font = 'bold 11px monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + w / 2, y + h / 2);
+    ctx.restore();
+  }
+
+  function drawMoodBar(o) {
+    const barW = 40, barH = 6;
+    const bx = o.x + (o.w - barW) / 2, by = o.y - 18;
+    ctx.fillStyle = '#1a1a1a';
+    ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+    if (o.dangerTimer !== null) {
+      const flash = Math.floor(performance.now() / 220) % 2 === 0;
+      ctx.fillStyle = flash ? '#ff2020' : '#881010';
+      ctx.fillRect(bx, by, (o.mood / 100) * barW, barH);
+    } else {
+      const pct = o.mood / 100;
+      if (pct > 0) {
+        ctx.fillStyle = pct > 0.6 ? '#5cc85c' : pct > 0.3 ? '#e0a030' : '#cc4040';
+        ctx.fillRect(bx, by, pct * barW, barH);
+      }
+    }
+  }
+
+  function drawDrinkIcon(cx, cy) {
+    ctx.save();
+    ctx.strokeStyle = '#aaddff'; ctx.fillStyle = 'rgba(100,190,255,0.55)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(cx - 7, cy - 7); ctx.lineTo(cx + 7, cy - 7);
+    ctx.lineTo(cx + 3, cy + 2); ctx.lineTo(cx - 3, cy + 2); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, cy + 2); ctx.lineTo(cx, cy + 7); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - 5, cy + 7); ctx.lineTo(cx + 5, cy + 7); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawBillIcon(cx, cy) {
+    ctx.save();
+    ctx.fillStyle = '#fffde7'; ctx.strokeStyle = '#b8960a'; ctx.lineWidth = 1.5;
+    ctx.fillRect(cx - 6, cy - 8, 12, 15);
+    ctx.strokeRect(cx - 6, cy - 8, 12, 15);
+    ctx.lineWidth = 0.8;
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(cx - 4, cy - 5 + i * 4);
+      ctx.lineTo(cx + (i < 2 ? 4 : 2), cy - 5 + i * 4);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawHint(h) {
+    if (!h.hint || h.status !== 'serving' || h.hintTimer <= 0) return;
+    ctx.save();
+    ctx.font = 'bold 9px monospace';
+    const tw = ctx.measureText(h.hint).width;
+    const pad = 5, bh = 14;
+    const bw = tw + pad * 2;
+    const bx = h.x - bw / 2;
+    const by = h.y - HOSTESS_R - bh - 10;
+    // Bubble box
+    ctx.fillStyle = 'rgba(255,255,230,0.93)';
+    ctx.strokeStyle = 'rgba(150,130,70,0.8)';
+    ctx.lineWidth = 1;
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeRect(bx, by, bw, bh);
+    // Thought dots
+    ctx.fillStyle = 'rgba(255,255,230,0.93)';
+    ctx.strokeStyle = 'rgba(150,130,70,0.8)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.arc(h.x, by + bh + 3, 2.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(h.x, by + bh + 8, 1.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Label
+    ctx.fillStyle = '#2a2010';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(h.hint, h.x, by + bh / 2);
+    ctx.restore();
+  }
+
+  function drawProgressBar(cx, topY, pct, color) {
+    ctx.fillStyle = '#222';
+    ctx.fillRect(cx - 21, topY - 1, 42, 8);
+    ctx.fillStyle = color;
+    ctx.fillRect(cx - 20, topY, Math.max(0, pct) * 40, 6);
+  }
+
+  // ── Main draw ─────────────────────────────────────────────────────────────
+  function draw() {
+    ctx.fillStyle = '#3a3530'; ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = '#5c5c5c';
+    ctx.fillRect(0,        0,        W,    WALL);
+    ctx.fillRect(0,        H - WALL, W,    WALL);
+    ctx.fillRect(0,        0,        WALL, H);
+    ctx.fillRect(W - WALL, 0,        WALL, H);
+
+    for (const z of zones) {
+      ctx.fillStyle = z.fill; ctx.fillRect(z.x, z.y, z.w, z.h);
+      ctx.strokeStyle = z.border; ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]); ctx.strokeRect(z.x + 1, z.y + 1, z.w - 2, z.h - 2);
+      ctx.setLineDash([]); drawLabel(z.label, z.x, z.y, z.w, z.h);
+    }
+
+    // Furniture — state priority: dirty > billReady > abandoned > occupied > empty
+    for (const o of obstacles) {
+      let fillColor = o.color, label = o.label, labelColor;
+      if (o.type === 'table') {
+        if (o.dirty) {
+          fillColor = '#5a4020'; label = 'DIRTY';
+        } else if (o.billReady) {
+          fillColor = '#3d5a3d'; label = 'OCCUPIED';
+          drawMoodBar(o);
+          drawBillIcon(o.x + o.w / 2, o.y - 28);
+        } else if (o.abandoned) {
+          fillColor = '#3a2525'; label = 'ABANDONED'; labelColor = 'rgba(200,80,80,0.85)';
+        } else if (o.occupied) {
+          fillColor = '#3d5a3d'; label = 'OCCUPIED';
+          drawMoodBar(o);
+          if (o === drinkOrderTable) drawDrinkIcon(o.x + o.w / 2, o.y - 28);
+
+          // Preferred hostess label — hide once a hostess is assigned
+          if (o.prefHostess && !hostesses.some(h => h.target === o)) {
+            const ph = hostesses.find(h => h.name === o.prefHostess);
+            ctx.save();
+            ctx.font = '9px monospace';
+            ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+            ctx.fillStyle = ph ? ph.color : '#aaa';
+            ctx.fillText('♥ ' + o.prefHostess, o.x + o.w / 2, o.y - 40);
+            ctx.restore();
+          }
+
+          // Danger countdown overrides normal guest timer
+          if (o.dangerTimer !== null) {
+            const sec = Math.ceil(o.dangerTimer);
+            const flash = Math.floor(performance.now() / 220) % 2 === 0;
+            ctx.save();
+            ctx.font = 'bold 10px monospace';
+            ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+            ctx.fillStyle = flash ? '#ff2020' : '#ff8888';
+            ctx.fillText('! ' + sec + 's', o.x + o.w / 2, o.y - 10);
+            ctx.restore();
+          } else if (o.guestTimer !== null) {
+            const sec = Math.ceil(o.guestTimer);
+            ctx.save();
+            ctx.font = 'bold 10px monospace';
+            ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+            ctx.fillStyle = sec <= 10 ? '#ff5555' : 'rgba(200,200,200,0.75)';
+            ctx.fillText(sec + 's', o.x + o.w / 2, o.y - 10);
+            ctx.restore();
+          }
+
+          // Extend flash (+EXTEND text fades out over 2.5s)
+          if (o.extendFlash > 0) {
+            const alpha = Math.min(1, o.extendFlash / 0.5);
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            ctx.font = 'bold 11px monospace';
+            ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+            ctx.fillStyle = '#80ffb0';
+            ctx.fillText('+EXTEND', o.x + o.w / 2, o.y - 22);
+            ctx.restore();
+          }
+
+          // Charm result flash (✓ green / ✗ yellow)
+          if (o.charmFlashTimer > 0) {
+            const alpha = Math.min(1, o.charmFlashTimer / 0.5);
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            ctx.font = 'bold 13px monospace';
+            ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+            ctx.fillStyle = o.charmFlashCorrect ? '#60ff80' : '#ffdd60';
+            ctx.fillText(o.charmFlashCorrect ? '✓' : '✗', o.x + o.w / 2, o.y - 22);
+            ctx.restore();
+          }
+
+          // Charm cooldown indicator inside table
+          if (o.charmCooldown > 0) {
+            ctx.save();
+            ctx.font = '8px monospace';
+            ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+            ctx.fillStyle = 'rgba(180,180,180,0.7)';
+            ctx.fillText('charm ' + Math.ceil(o.charmCooldown) + 's', o.x + o.w / 2, o.y + o.h - 4);
+            ctx.restore();
+          }
+        }
+      }
+      ctx.fillStyle = fillColor; ctx.fillRect(o.x, o.y, o.w, o.h);
+      drawLabel(label, o.x, o.y, o.w, o.h, labelColor);
+    }
+
+    // Hostesses
+    for (const h of hostesses) {
+      ctx.fillStyle = h.color;
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(h.x, h.y, HOSTESS_R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.save();
+      ctx.fillStyle = 'rgba(255,255,255,0.82)'; ctx.font = '9px monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      ctx.fillText(h.name, h.x, h.y + HOSTESS_R + 2);
+      ctx.restore();
+      drawHint(h);
+    }
+
+    // Guest queue at entrance
+    const ez = zones[1];
+    if (queue.length > 0) {
+      const sp = GUEST_R * 2 + 6;
+      const sx = ez.x + (ez.w - (queue.length * sp - 6)) / 2 + GUEST_R;
+      const cy = ez.y + ez.h / 2;
+      queue.forEach((g, i) => {
+        ctx.fillStyle = g.color;
+        ctx.beginPath(); ctx.arc(sx + i * sp, cy, GUEST_R, 0, Math.PI * 2); ctx.fill();
+      });
+    }
+
+    if (escorting) {
+      ctx.fillStyle = escorting.color;
+      ctx.beginPath(); ctx.arc(escorting.x, escorting.y, GUEST_R, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Player
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(player.x, player.y, R, 0, Math.PI * 2); ctx.fill();
+
+    if (hasTray) {
+      ctx.fillStyle = '#aaddff'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(player.x, player.y - R - 6, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    // "Finish up" notice during ending phase
+    if (gamePhase === 'ending') {
+      const hasPending = obstacles.some(o => o.type === 'table' && (o.occupied || o.billReady));
+      if (hasPending) {
+        ctx.save();
+        ctx.font = 'bold 13px monospace';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        ctx.fillStyle = 'rgba(255,200,80,0.9)';
+        ctx.fillText('Finish up remaining tables', W / 2, 60);
+        ctx.restore();
+      }
+    }
+
+    // Prompt area: progress bars take priority over text
+    const promptY = player.y - R - 14;
+    if (prepLocked) {
+      drawProgressBar(player.x, promptY, prepProgress / PREP_DURATION, '#88ccff');
+    } else if (billTable && billProgress > 0) {
+      drawProgressBar(player.x, promptY, billProgress / BILL_DURATION, '#e0e050');
+    } else if (cleanTable && cleanProgress > 0) {
+      drawProgressBar(player.x, promptY, cleanProgress / CLEAN_DURATION, '#e08830');
+    } else {
+      const { nearEntrance, seatTarget, assignTarget, charmTarget,
+              nearBar, deliverTarget, billTarget, cleanTarget } = getContext();
+      const prompt = billTarget    ? 'Hold E: collect bill (2s)'
+                   : cleanTarget   ? 'Hold E: clean table (4s)'
+                   : deliverTarget ? 'E: deliver drinks'
+                   : nearBar       ? 'Hold E: prepare drinks'
+                   : nearEntrance  ? 'E: pick up guest'
+                   : seatTarget    ? 'E: seat guest'
+                   : escorting     ? 'E: return to queue'
+                   : assignTarget  ? 'E: assign hostess'
+                   : charmTarget   ? 'E: charm'
+                   : '';
+      if (prompt) {
+        const above = player.y - R - 8;
+        const useAbove = above > 18;
+        ctx.save();
+        ctx.fillStyle = 'rgba(255,255,180,0.92)';
+        ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center';
+        ctx.textBaseline = useAbove ? 'bottom' : 'top';
+        ctx.fillText(prompt, player.x, useAbove ? above : player.y + R + 8);
+        ctx.restore();
+      }
+    }
+  }
+
+  // ── Loop ─────────────────────────────────────────────────────────────────
+  function loop(ts) {
+    if (last === null) last = ts;
+    const dt = Math.min((ts - last) / 1000, 0.1);
+    last = ts;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  refreshPanel();
+  updateEarnings();
+  updateTimerDisplay();
+  requestAnimationFrame(loop);
+</script>
+</body>
+</html>
