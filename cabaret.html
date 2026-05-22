@@ -6,6 +6,9 @@
   <style>
     body { margin: 0; background: #111; display: flex; justify-content: center; align-items: center; height: 100vh; }
     #wrap { position: relative; line-height: 0; }
+    #c { user-select: none; -webkit-user-select: none; }
+    #c.editing { cursor: grab; }
+    #c.dragging { cursor: grabbing; }
 
     #modal {
       display: none; position: absolute; top: 50%; left: 50%;
@@ -19,10 +22,11 @@
     #modal h3 { margin: 0 0 14px; font-size: 13px; color: #999; text-transform: uppercase; letter-spacing: 1px; font-weight: normal; }
     #modal-btns button {
       display: block; width: 100%; margin: 5px 0;
-      padding: 8px 16px; border: none; border-radius: 3px;
-      font: bold 14px monospace; cursor: pointer; text-align: left;
+      padding: 8px 14px; border: none; border-radius: 3px;
+      font: bold 11px monospace; cursor: pointer; text-align: left;
+      white-space: nowrap;
     }
-    #modal-btns button:hover { filter: brightness(1.15); }
+    #modal-btns button:hover:not(:disabled) { filter: brightness(1.15); }
     #modal-cancel {
       margin-top: 14px; width: 100%;
       background: #333; color: #bbb; border: 1px solid #555;
@@ -34,12 +38,26 @@
       position: absolute; bottom: 8px; left: 8px;
       background: rgba(0,0,0,0.65); padding: 8px 12px;
       font-family: monospace; font-size: 12px; color: #ccc;
-      border-radius: 4px; line-height: 1.9; pointer-events: none;
+      border-radius: 4px; line-height: 1.3; pointer-events: none;
+      transition: bottom 0.15s ease;
     }
+    #panel.shifted { display: none; } /* hidden while inventory is open */
+    #panel .hrow  { margin: 3px 0 7px; }
+    #panel .hrow:last-child { margin-bottom: 0; }
+    #panel .sbar  { width: 130px; height: 5px; margin: 3px 0;
+                    background: #333; border-radius: 2px; overflow: hidden; }
+    #panel .sfill { height: 100%; }
+    #panel .stat  { font-size: 10px; color: #8a8a8a; }
     #earnings {
       position: absolute; top: 8px; right: 8px;
       background: rgba(0,0,0,0.65); padding: 6px 14px;
       font-family: monospace; font-size: 14px; font-weight: bold; color: #e0cc80;
+      border-radius: 4px; pointer-events: none;
+    }
+    #money {
+      position: absolute; top: 8px; left: 8px;
+      background: rgba(0,0,0,0.65); padding: 6px 14px;
+      font-family: monospace; font-size: 14px; font-weight: bold; color: #80e090;
       border-radius: 4px; pointer-events: none;
     }
     #timer {
@@ -65,6 +83,21 @@
     }
     #end-btn:hover { background: #444; }
 
+    #day-summary {
+      display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(0,0,0,0.88);
+      flex-direction: column; align-items: center; justify-content: center;
+      z-index: 22; font-family: monospace; text-align: center;
+    }
+    #day-summary h3 { margin: 0 0 16px; font-size: 18px; color: #e0cc80; letter-spacing: 2px; font-weight: normal; }
+    #day-summary-body { color: #ff9090; font-size: 14px; line-height: 1.9; margin: 0 0 24px; }
+    #day-summary button {
+      font: bold 15px monospace; padding: 10px 30px;
+      background: #333; color: #eee; border: 1px solid #666;
+      cursor: pointer; border-radius: 4px;
+    }
+    #day-summary button:hover { background: #444; }
+
     #charm-popup {
       display: none; position: absolute;
       background: #1e1e1e; border: 1px solid #555;
@@ -80,6 +113,156 @@
       background: #333; color: #eee;
     }
     #charm-popup button:hover { background: #444; }
+
+    #stage-prompt {
+      display: none; position: absolute;
+      background: #1e1e1e; border: 1px solid #6a4f8a;
+      padding: 6px 8px; font-family: monospace;
+      z-index: 10; border-radius: 4px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.75);
+      transform: translateX(-50%); white-space: nowrap;
+    }
+    #stage-prompt .sp-info {
+      font: 11px monospace; color: #d8c8ff;
+      margin: 2px 2px 6px; text-align: center;
+    }
+    #stage-prompt button {
+      display: block; width: 100%; margin: 3px 0;
+      padding: 5px 12px; border: none; border-radius: 3px;
+      font: bold 12px monospace; cursor: pointer; text-align: center;
+      background: #7a4fb0; color: #fff;
+    }
+    #stage-prompt button:hover:not(:disabled) { background: #8c5fc6; }
+
+    #pre-open-controls {
+      display: none;
+      position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+      gap: 8px; z-index: 5;
+    }
+    #pre-open-controls button {
+      font: bold 13px monospace;
+      padding: 8px 18px;
+      background: #333; color: #eee; border: 1px solid #666;
+      cursor: pointer; border-radius: 4px;
+    }
+    #pre-open-controls button:hover { background: #444; }
+    #pre-open-controls button.active { background: #6a5a30; border-color: #b8960a; color: #fff; }
+    #open-error {
+      display: none;
+      position: absolute; bottom: 54px; left: 50%; transform: translateX(-50%);
+      background: #5a2a2a; color: #ffd0d0; border: 1px solid #a05050;
+      padding: 7px 14px; font: bold 12px monospace; border-radius: 4px;
+      z-index: 6; box-shadow: 0 2px 12px rgba(0,0,0,0.6);
+      pointer-events: none; white-space: nowrap;
+    }
+
+    #shop-modal {
+      display: none; position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      background: #1e1e1e; border: 1px solid #555;
+      padding: 34px 22px 18px; width: 460px; max-height: 88vh;
+      font-family: monospace; color: #eee;
+      z-index: 15; border-radius: 4px;
+      box-shadow: 0 4px 24px rgba(0,0,0,0.75);
+    }
+    #shop-items { max-height: 62vh; overflow-y: auto; padding-right: 4px; }
+    #shop-modal h3 {
+      margin: 0 0 12px; font-size: 13px; color: #999;
+      text-transform: uppercase; letter-spacing: 1px; font-weight: normal;
+    }
+    #shop-items .shop-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 11px 0; border-bottom: 1px solid #2a2a2a;
+    }
+    #shop-items .shop-row:last-child { border-bottom: none; }
+    #shop-items .shop-row .shop-label { font-size: 13px; }
+    #shop-items .shop-row .shop-cost  { color: #e0cc80; margin-left: 6px; }
+    #shop-items .shop-row .shop-own   { color: #888; margin-left: 8px; font-size: 11px; }
+    #shop-items .shop-row button {
+      font: bold 12px monospace; padding: 5px 14px; white-space: nowrap;
+      background: #4a6a3a; color: #fff;
+      border: 1px solid #6a8a5a; border-radius: 3px; cursor: pointer;
+    }
+    #shop-items .shop-row button:hover:not(:disabled) { background: #5c8048; }
+    #shop-items .shop-row button:disabled {
+      background: #2a2a2a; color: #666; border-color: #444; cursor: not-allowed;
+    }
+    #shop-x {
+      position: absolute; top: 6px; right: 8px; padding: 0;
+      width: 24px; height: 24px; line-height: 22px; text-align: center;
+      background: #333; color: #bbb; border: 1px solid #555;
+      font: bold 15px monospace; cursor: pointer; border-radius: 3px;
+    }
+    #shop-x:hover { background: #5a3a3a; color: #fff; }
+
+    #shop-tabs { display: flex; gap: 6px; margin: 0 0 12px; }
+    #shop-tabs .shop-tab {
+      flex: 1; font: bold 12px monospace; padding: 7px 8px;
+      background: #2a2a2a; color: #999; border: 1px solid #444;
+      border-radius: 3px; cursor: pointer;
+    }
+    #shop-tabs .shop-tab:hover { background: #333; }
+    #shop-tabs .shop-tab.active { background: #4a6a3a; color: #fff; border-color: #6a8a5a; }
+    #shop-roster {
+      font: 12px monospace; color: #bbb; margin: 0 0 14px; text-align: right;
+    }
+    #shop-items .cand-row { align-items: flex-start; padding: 14px 0; }
+    #shop-items .cand-name  { font-size: 13px; font-weight: bold; color: #eee;
+                              margin-bottom: 5px; }
+    #shop-items .cand-stats { font-size: 11px; color: #9a9a9a;
+                              margin: 6px 0; line-height: 1.6; }
+    #shop-items .cand-cost  { font-size: 11px; color: #e0cc80; margin-top: 6px; }
+    #shop-items .cand-cost .cand-comm { color: #c08a8a; margin-left: 8px; }
+
+    #mgmt-modal {
+      display: none; position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      background: #1e1e1e; border: 1px solid #555;
+      padding: 34px 22px 18px; width: 420px; max-height: 82vh; overflow-y: auto;
+      font-family: monospace; color: #eee;
+      z-index: 15; border-radius: 4px;
+      box-shadow: 0 4px 24px rgba(0,0,0,0.75);
+    }
+    #mgmt-modal h3 {
+      margin: 0 0 12px; font-size: 13px; color: #999;
+      text-transform: uppercase; letter-spacing: 1px; font-weight: normal;
+    }
+    #mgmt-list .mgmt-row {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      gap: 14px; padding: 18px 0; border-bottom: 1px solid #2a2a2a;
+    }
+    #mgmt-list .mgmt-row:last-child { border-bottom: none; }
+    #mgmt-list .mgmt-info  { flex: 1; }
+    #mgmt-list .mgmt-name  { font-size: 13px; font-weight: bold; color: #eee;
+                             margin-bottom: 6px; }
+    #mgmt-list .mgmt-stats { font-size: 11px; color: #9a9a9a;
+                             margin: 8px 0; line-height: 1.7; }
+    #mgmt-list .mgmt-meta  { font-size: 11px; color: #e0cc80; margin-top: 10px;
+                             line-height: 1.6; }
+    #mgmt-list .mgmt-meta .mgmt-comm { color: #c08a8a; margin-left: 8px; }
+    #mgmt-list .mgmt-row button {
+      align-self: center;
+      font: bold 12px monospace; padding: 5px 14px;
+      background: #6a3a3a; color: #fff;
+      border: 1px solid #8a5a5a; border-radius: 3px; cursor: pointer;
+    }
+    #mgmt-list .mgmt-row button:hover { background: #804848; }
+    #mgmt-x {
+      position: absolute; top: 6px; right: 8px; padding: 0;
+      width: 24px; height: 24px; line-height: 22px; text-align: center;
+      background: #333; color: #bbb; border: 1px solid #555;
+      font: bold 15px monospace; cursor: pointer; border-radius: 3px;
+    }
+    #mgmt-x:hover { background: #5a3a3a; color: #fff; }
+
+    #toast {
+      display: none; position: absolute; top: 16px; left: 50%;
+      transform: translateX(-50%);
+      background: #5a2a2a; color: #ffd0d0; border: 1px solid #a05050;
+      padding: 8px 16px; font: bold 12px monospace; border-radius: 4px;
+      z-index: 30; box-shadow: 0 2px 12px rgba(0,0,0,0.6);
+      pointer-events: none; text-align: center;
+    }
   </style>
 </head>
 <body>
@@ -93,7 +276,9 @@
   </div>
 
   <div id="charm-popup"></div>
+  <div id="stage-prompt"></div>
   <div id="panel"></div>
+  <div id="money">$1000</div>
   <div id="earnings">¥0</div>
   <div id="timer">5:00</div>
 
@@ -101,51 +286,184 @@
     <h2>NIGHT OVER</h2>
     <div id="end-grade">S</div>
     <div id="end-earnings">¥0</div>
-    <button id="end-btn" onclick="resetGame()">▶ Play Again</button>
+    <button id="end-btn" onclick="startNextDay()">▶ Start Next Day</button>
   </div>
+
+  <div id="day-summary">
+    <h3>DAY SUMMARY</h3>
+    <div id="day-summary-body"></div>
+    <button onclick="closeDaySummary()">Continue</button>
+  </div>
+
+  <div id="pre-open-controls">
+    <button onclick="toggleShop()">Shop</button>
+    <button id="inventory-btn" onclick="toggleEditMode()">Inventory</button>
+    <button onclick="toggleMgmt()">Hostess Management</button>
+    <button onclick="openCabaret()">Open Cabaret</button>
+  </div>
+
+  <div id="open-error"></div>
+
+  <div id="shop-modal">
+    <button id="shop-x" onclick="closeShop()" title="Close">×</button>
+    <div id="shop-tabs">
+      <button id="tab-furniture" class="shop-tab active" onclick="setShopTab('furniture')">Furniture</button>
+      <button id="tab-hire" class="shop-tab" onclick="setShopTab('hire')">Hire Hostess</button>
+    </div>
+    <div id="shop-items"></div>
+  </div>
+
+  <div id="mgmt-modal">
+    <button id="mgmt-x" onclick="closeMgmt()" title="Close">×</button>
+    <h3 id="mgmt-title">Hostess Management</h3>
+    <div id="mgmt-list"></div>
+  </div>
+
+  <div id="toast"></div>
 </div>
 <script>
   const canvas = document.getElementById('c');
   const ctx = canvas.getContext('2d');
 
   const W = 800, H = 600;
-  const WALL          = 40;
+  const WALL          = 32;             // one grid cell — see ROOM_W/ROOM_H below
   const SPEED         = 150;
   const R             = 14;
   const GUEST_R       = 9;
   const HOSTESS_R     = 9;
   const HOSTESS_SPEED = 80;
   const SPAWN_INTERVAL  = 20;
-  const PREP_DURATION   = 7;
+  const PREP_DURATION   = 4.5;
   const BILL_DURATION   = 2;
   const CLEAN_DURATION  = 4;
   const SESSION_LENGTH  = 300; // 5 minutes
   const GUEST_COLORS   = ['#e05a5a', '#5aa0e0', '#e0a05a', '#a05ae0', '#5ae0a0'];
-  const HOSTESS_NAMES  = ['Yuki', 'Hana', 'Mika', 'Sora'];
   const CHARM_TOPICS   = ['Joke', 'Business', 'Life', 'Compliment'];
 
+  // ── Hostess stats ────────────────────────────────────────────────────────
+  const STAT_RANKS = ['F','D','C','B','A','S','SS','SSS'];
+  const RANK_MULT = {
+    'F':0.6, 'D':0.7, 'C':1.0, 'B':1.1,
+    'A':1.25, 'S':1.4, 'SS':1.6, 'SSS':1.85,
+  };
+  const STAMINA_MAX    = 100;
+  const STAMINA_REGEN  = 0.5;   // +5 per 10 s while idle in staff area
+  const STAMINA_DRAIN  = 10;    // base drain when a served session ends
+  const STAMINA_LOCK   = 20;    // below this a hostess cannot be assigned
+  const EXTEND_BASE    = 0.5;   // base session-extension chance (right hostess)
+  const EXTEND_WRONG   = 0.1;   // base extension chance (wrong hostess)
+  const EXTEND_CAP     = 0.8;   // Charm-scaled extension cap
+  const DRINK_BASE     = 0.5;   // base drink-order chance
+  const DRINK_CAP      = 0.75;  // Allure-scaled drink-order cap
+  const PANEL_REFRESH  = 0.5;   // s between live HUD-panel rebuilds
+
+  function randomRank(pool = STAT_RANKS) {
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  const roundTo = (v, step) => Math.round(v / step) * step;
+  function statSumOf(s) {
+    return RANK_MULT[s.charm] + RANK_MULT[s.elegance] +
+           RANK_MULT[s.endurance] + RANK_MULT[s.allure];
+  }
+
+  // pool restricts which ranks can roll (day-1 hostess is capped to B–A).
+  function makeHostess(name, color, x, y, pool = STAT_RANKS) {
+    const stats = { charm: randomRank(pool), elegance: randomRank(pool),
+                    endurance: randomRank(pool), allure: randomRank(pool) };
+    const statSum   = statSumOf(stats);
+    const hireCost   = roundTo(300 * statSum, 50);
+    const commission = roundTo(hireCost * 0.12, 10);
+    return {
+      name, color, x, y, homeX: x, homeY: y,
+      status: 'idle', target: null, hint: null, hintTimer: 0, hintRollTimer: 0,
+      stamina: STAMINA_MAX,
+      stats, statSum, hireCost, commission,
+    };
+  }
+
+  // Hireable candidate pool, regenerated each day.
+  const ROSTER_MAX = 6;
+  const CANDIDATE_NAMES  = ['Hana','Mika','Sora','Rin','Aoi','Emi','Yui','Nao',
+                            'Kira','Mei','Saki','Rei','Hina','Aki','Mio','Yua'];
+  const CANDIDATE_COLORS = ['#ffcb8e','#b5d8ff','#c8b5ff','#9effc0','#e0c060','#ff9eb5'];
+  let shopCandidates = [];
+
+  function refreshShopCandidates() {
+    const taken = new Set(hostesses.map(h => h.name));
+    const names = CANDIDATE_NAMES.filter(n => !taken.has(n));
+    shopCandidates = [];
+    for (let i = 0; i < 4 && names.length; i++) {
+      const name  = names.splice(Math.floor(Math.random() * names.length), 1)[0];
+      const color = CANDIDATE_COLORS[Math.floor(Math.random() * CANDIDATE_COLORS.length)];
+      shopCandidates.push(makeHostess(name, color, 688, 416));
+    }
+  }
+
+  // Grid of staff-area home slots (3×2) so hired hostesses don't stack.
+  function staffHomeFor(i) {
+    const z = zones.find(z => z.label === 'STAFF');
+    const col = i % 3, rowIx = Math.floor(i / 3);
+    return { x: z.x + z.w * (col + 0.5) / 3,
+             y: z.y + z.h * (rowIx + 0.5) / 2 };
+  }
+
+  // Stamina drain, lessened by Endurance (higher rank → less drain).
+  function drainStamina(h, amount = STAMINA_DRAIN) {
+    if (!h) return;
+    const factor = 2 - RANK_MULT[h.stats.endurance];
+    h.stamina = Math.max(0, h.stamina - amount * factor);
+  }
+
+  // ── Grid & placement ─────────────────────────────────────────────────────
+  const CELL          = 32;
+  const HUD_HEIGHT    = 84;             // inventory-bar height (slots are 64px; extra is top/bottom padding)
+  const HUD_BOTTOM_OFFSET = 72;         // space below the bar reserved for #pre-open-controls
+  const GRID_COLS     = Math.floor(W / CELL);                 // 25
+  const GRID_ROWS     = Math.floor((H - HUD_HEIGHT) / CELL);  // 16
+  const WALL_CELLS    = 1;              // single-cell wall ring (grid-aligned)
+  // The room is exactly the grid area; the strip below it is the HUD reservation.
+  const ROOM_W        = GRID_COLS * CELL;   // 800
+  const ROOM_H        = GRID_ROWS * CELL;   // 512
+
+  const FURNITURE_TYPES = {
+    table: { label: 'Table 2x2', gridW: 2, gridH: 2, color: '#4a3828' },
+    bar:   { label: 'Bar 2x4',   gridW: 2, gridH: 4, color: '#6b3a2a' },
+    stage: { label: 'Stage 3x3', gridW: 3, gridH: 3, color: '#7a4fb0' },
+    sofa:  { label: 'Sofa 1x1',  gridW: 1, gridH: 1, color: '#c2683f' },
+  };
+
+  // ── Pole dancing stage ───────────────────────────────────────────────────
+  const STAGE_GAP      = 3 * CELL;  // min clearance (96px) between two stages
+  const STAGE_MIN_STAM = 40;        // stamina required to start a show
+  const STAGE_PERFORM  = 45;        // s a show runs
+  const STAGE_COOLDOWN = 5;         // s recovering on stage before heading home
+  const STAGE_DRAIN    = 40;        // base stamina cost of completing a show
+  const STAGE_MOOD     = 0.5;       // +5 mood per 10 s to seated clients, per stage
+
+  // ── Sofas ────────────────────────────────────────────────────────────────
+  const SOFA_WAIT          = 60;    // s a sofa client waits for a show to start
+  const SOFA_PAY           = 150;   // base payout per sofa client at show end
+  const SOFA_DRINK_PAY     = 100;   // base payout for a delivered sofa drink
+  const SOFA_DRINK_BASE    = 0.3;   // base sofa drink-order chance per interval
+  const SOFA_DRINK_CAP     = 0.6;   // Allure-scaled sofa drink-order cap
+  const SOFA_DRINK_INTERVAL = 15;   // s between sofa drink-order rolls
+
   // ── World ────────────────────────────────────────────────────────────────
-  const obstacles = [
-    { x: 40,  y: 220, w: 60,  h: 160, color: '#6b3a2a', label: 'BAR',   type: 'bar' },
-    // Row 1 — three tables, 60 px gaps between them
-    { x: 170, y: 170, w: 80,  h: 80,  color: '#4a3828', label: 'TABLE', type: 'table', occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false, guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null, dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false },
-    { x: 310, y: 170, w: 80,  h: 80,  color: '#4a3828', label: 'TABLE', type: 'table', occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false, guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null, dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false },
-    { x: 450, y: 170, w: 80,  h: 80,  color: '#4a3828', label: 'TABLE', type: 'table', occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false, guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null, dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false },
-    // Row 2 — two tables centred under row 1, 100 px vertical gap
-    { x: 240, y: 350, w: 80,  h: 80,  color: '#4a3828', label: 'TABLE', type: 'table', occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false, guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null, dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false },
-    { x: 380, y: 350, w: 80,  h: 80,  color: '#4a3828', label: 'TABLE', type: 'table', occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false, guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null, dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false },
-  ];
+  // Day 1 starts empty: no tables, no bar. Furniture is placed by the player
+  // during PRE_OPEN. The staff area below is fixed and cannot be moved.
+  const obstacles = [];
 
+  // Grid-aligned, inside the 1-cell wall ring. Staff sits flush against the
+  // right and bottom walls; entrance is a 3-wide doorway in the top wall.
   const zones = [
-    { x: 620, y: 440, w: 140, h: 120, fill: 'rgba(80,160,80,0.18)',  border: '#4a8a4a', label: 'STAFF' },
-    { x: 350, y: 40,  w: 100, h: 40,  fill: 'rgba(200,220,80,0.40)', border: '#aacc44', label: 'ENTRANCE' },
+    { x: 19 * CELL, y: 11 * CELL, w: 5 * CELL, h: 4 * CELL, fill: 'rgba(80,160,80,0.18)',  border: '#4a8a4a', label: 'STAFF',    fixed: true },
+    { x: 11 * CELL, y: 0,         w: 3 * CELL, h: 2 * CELL, fill: 'rgba(200,220,80,0.40)', border: '#aacc44', label: 'ENTRANCE', fixed: true },
   ];
 
+  // Day 1 starts with a single hostess; her stats are capped to the B–A band.
   const hostesses = [
-    { name: 'Yuki', color: '#ff9eb5', x: 650, y: 470, homeX: 650, homeY: 470, status: 'idle', target: null, hint: null, hintTimer: 0, hintRollTimer: 0 },
-    { name: 'Hana', color: '#ffcb8e', x: 710, y: 470, homeX: 710, homeY: 470, status: 'idle', target: null, hint: null, hintTimer: 0, hintRollTimer: 0 },
-    { name: 'Mika', color: '#b5d8ff', x: 650, y: 530, homeX: 650, homeY: 530, status: 'idle', target: null, hint: null, hintTimer: 0, hintRollTimer: 0 },
-    { name: 'Sora', color: '#c8b5ff', x: 710, y: 530, homeX: 710, homeY: 530, status: 'idle', target: null, hint: null, hintTimer: 0, hintRollTimer: 0 },
+    makeHostess('Yuki', '#ff9eb5', 688, 416, ['B', 'A']),
   ];
 
   // ── State ────────────────────────────────────────────────────────────────
@@ -159,6 +477,8 @@
   let earnings    = 0;
 
   let charmPopupTable = null;
+  let modalStage      = null;   // stage whose hostess-picker modal is open
+  let stagePromptStage = null;  // stage whose action prompt is open
   let drinkOrderTable = null, drinkOrderTimer = 30 + Math.random() * 30;
   let prepProgress  = 0,    prepLocked     = false, hasTray = false;
   let billTable     = null,  billProgress   = 0;
@@ -167,13 +487,443 @@
   let gamePhase    = 'playing'; // 'playing' | 'ending' | 'done'
   let sessionTimer = SESSION_LENGTH;
   let lastTimerSec = -1;        // for throttling DOM update
+  let panelTimer   = 0;         // for throttling live HUD-panel rebuilds
+
+  // Day system — PRE_OPEN lets the player edit the room before the night runs.
+  let dayPhase  = 'PRE_OPEN';   // 'PRE_OPEN' | 'OPEN'
+  let dayNumber = 1;
+  let editMode  = false;        // grid + inventory bar visible
+  let inventory = [];           // [{type, count}, ...] — filled via the shop
+  let dragState = null;         // active drag-and-drop placement, see startDrag()
+
+  // Persistent economy. Money carries across days; earnings is the night's tally.
+  let money    = 1000;
+  let shopOpen = false;
+  let shopTab  = 'furniture';   // 'furniture' | 'hire'
+  let mgmtOpen = false;         // Hostess Management modal (PRE_OPEN only)
+  let toastTimer = null;        // auto-hide handle for the transient warning toast
+
+  const BAR_LIMIT  = 1;         // MVP: at most one bar owned (placed + inventory)
+  const SHOP_ITEMS = [
+    { type: 'table', label: 'Table',             cost: 250 },
+    { type: 'bar',   label: 'Bar',               cost: 450 },
+    { type: 'stage', label: 'Pole Dancing Stage', cost: 750 },
+    { type: 'sofa',  label: 'Sofa',              cost: 100 },
+  ];
 
   // ── DOM ──────────────────────────────────────────────────────────────────
+  function updatePreOpenControls() {
+    const ctrl = document.getElementById('pre-open-controls');
+    ctrl.style.display = dayPhase === 'PRE_OPEN' ? 'flex' : 'none';
+    document.getElementById('inventory-btn').classList.toggle('active', editMode);
+    document.getElementById('panel').classList.toggle('shifted', editMode);
+    if (!editMode) dragState = null;            // leaving edit mode cancels any drag
+    canvas.classList.toggle('editing', editMode);
+    canvas.classList.remove('dragging');
+  }
+
+  function updateMoneyDisplay() {
+    document.getElementById('money').textContent = `$${money}`;
+  }
+
+  function getOwnedCount(type) {
+    const inv    = inventory.find(i => i.type === type);
+    const placed = obstacles.filter(o => o.type === type).length;
+    return (inv ? inv.count : 0) + placed;
+  }
+
+  function addToInventory(type, n = 1) {
+    const existing = inventory.find(i => i.type === type);
+    if (existing) existing.count += n;
+    else inventory.push({ type, count: n });
+  }
+
+  function takeFromInventory(type) {
+    const entry = inventory.find(i => i.type === type);
+    if (!entry || entry.count <= 0) return false;
+    entry.count -= 1;
+    if (entry.count <= 0) inventory.splice(inventory.indexOf(entry), 1);
+    return true;
+  }
+
+  // ── Furniture placement ───────────────────────────────────────────────────
+  function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+    return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+  }
+
+  // Build a fully-functional obstacle (table state mirrors the old hardcoded one).
+  function createObstacle(type, x, y) {
+    const ft = FURNITURE_TYPES[type];
+    const label = type === 'bar' ? 'BAR' : type === 'stage' ? 'STAGE'
+                : type === 'sofa' ? 'SOFA' : 'TABLE';
+    const o  = { type, x, y, w: ft.gridW * CELL, h: ft.gridH * CELL,
+                 color: ft.color, label };
+    if (type === 'table') {
+      Object.assign(o, {
+        occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false,
+        guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null,
+        dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false,
+      });
+    } else if (type === 'stage') {
+      Object.assign(o, {
+        stageState: 'EMPTY',   // EMPTY | HOSTESS_READY | PERFORMING | COOLDOWN
+        hostess: null, performTimer: 0, cooldownTimer: 0,
+      });
+    } else if (type === 'sofa') {
+      Object.assign(o, {
+        occupied: false, linkedStage: null, waitTimer: null,
+        locked: false, drinkPending: false, drinkRollTimer: 0,
+      });
+    }
+    return o;
+  }
+
+  function nearestStage(o) {
+    const ocx = o.x + o.w / 2, ocy = o.y + o.h / 2;
+    let best = null, bd = Infinity;
+    for (const s of obstacles) {
+      if (s.type !== 'stage') continue;
+      const d = Math.hypot(s.x + s.w / 2 - ocx, s.y + s.h / 2 - ocy);
+      if (d < bd) { bd = d; best = s; }
+    }
+    return best;
+  }
+
+  function clearSofa(o) {
+    o.occupied = false; o.linkedStage = null; o.waitTimer = null;
+    o.locked = false; o.drinkPending = false; o.drinkRollTimer = 0;
+  }
+
+  // A grid cell (col,row) anchored top-left is valid when the footprint stays
+  // inside the placeable area and clears furniture and the staff zone.
+  function isValidPlacement(col, row, gridW, gridH, exclude = null, type = null) {
+    if (col < WALL_CELLS || row < WALL_CELLS) return false;
+    if (col + gridW > GRID_COLS - WALL_CELLS) return false;
+    if (row + gridH > GRID_ROWS - WALL_CELLS) return false;
+
+    const fx = col * CELL, fy = row * CELL;
+    const fw = gridW * CELL, fh = gridH * CELL;
+
+    for (const o of obstacles) {
+      if (o === exclude) continue;
+      if (rectsOverlap(fx, fy, fw, fh, o.x, o.y, o.w, o.h)) return false;
+      // A stage must also clear other stages by at least STAGE_GAP (96px).
+      if (type === 'stage' && o.type === 'stage' &&
+          rectsOverlap(fx - STAGE_GAP, fy - STAGE_GAP,
+                       fw + 2 * STAGE_GAP, fh + 2 * STAGE_GAP,
+                       o.x, o.y, o.w, o.h)) return false;
+    }
+    const staff = zones.find(z => z.label === 'STAFF');
+    if (staff && rectsOverlap(fx, fy, fw, fh, staff.x, staff.y, staff.w, staff.h))
+      return false;
+
+    // A sofa must sit within STAGE_GAP (96px) of some stage's edge.
+    if (type === 'sofa') {
+      let nearStage = false;
+      for (const o of obstacles) {
+        if (o.type !== 'stage') continue;
+        if (rectsOverlap(fx - STAGE_GAP, fy - STAGE_GAP,
+                         fw + 2 * STAGE_GAP, fh + 2 * STAGE_GAP,
+                         o.x, o.y, o.w, o.h)) { nearStage = true; break; }
+      }
+      if (!nearStage) return false;
+    }
+
+    return true;
+  }
+
+  function mousePos(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * (W / r.width),
+             y: (e.clientY - r.top)  * (H / r.height) };
+  }
+
+  function inventorySlotAt(mx, my) {
+    const barY = H - HUD_HEIGHT - HUD_BOTTOM_OFFSET;
+    if (my < barY) return -1;
+    const SLOT = 64, GAP = 8, PAD = 12;
+    for (let i = 0; i < inventory.length; i++) {
+      const sx = PAD + i * (SLOT + GAP);
+      const sy = barY + (HUD_HEIGHT - SLOT) / 2;
+      if (mx >= sx && mx < sx + SLOT && my >= sy && my < sy + SLOT) return i;
+    }
+    return -1;
+  }
+
+  function obstacleAt(mx, my) {
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const o = obstacles[i];
+      if (mx >= o.x && mx < o.x + o.w && my >= o.y && my < o.y + o.h) return o;
+    }
+    return null;
+  }
+
+  function updateDragSnap() {
+    const d = dragState;
+    const targetX = d.mouseX - (d.gridW * CELL) / 2;
+    const targetY = d.mouseY - (d.gridH * CELL) / 2;
+    d.ghostCol = Math.round(targetX / CELL);
+    d.ghostRow = Math.round(targetY / CELL);
+    d.overBar  = d.mouseY >= H - HUD_HEIGHT - HUD_BOTTOM_OFFSET;
+    d.valid    = !d.overBar &&
+      isValidPlacement(d.ghostCol, d.ghostRow, d.gridW, d.gridH,
+                        d.source === 'placed' ? d.obstacle : null, d.type);
+  }
+
+  function openShop() {
+    if (dayPhase !== 'PRE_OPEN') return;
+    closeMgmt();                       // only one PRE_OPEN modal at a time
+    shopOpen = true;
+    document.getElementById('shop-modal').style.display = 'block';
+    setShopTab('furniture');
+  }
+
+  function closeShop() {
+    shopOpen = false;
+    document.getElementById('shop-modal').style.display = 'none';
+  }
+
+  // The "Shop" button is a toggle: press again to close.
+  function toggleShop() {
+    if (shopOpen) closeShop();
+    else openShop();
+  }
+
+  function setShopTab(tab) {
+    shopTab = tab;
+    document.getElementById('tab-furniture').classList.toggle('active', tab === 'furniture');
+    document.getElementById('tab-hire').classList.toggle('active', tab === 'hire');
+    renderShop();
+  }
+
+  function renderShop() {
+    return shopTab === 'hire' ? renderHireTab() : renderFurnitureTab();
+  }
+
+  function renderFurnitureTab() {
+    const container = document.getElementById('shop-items');
+    container.innerHTML = '';
+    SHOP_ITEMS.forEach(item => {
+      const row = document.createElement('div');
+      row.className = 'shop-row';
+
+      const owned = getOwnedCount(item.type);
+      const capReached = item.type === 'bar' && owned >= BAR_LIMIT;
+      const canAfford  = money >= item.cost;
+
+      const left = document.createElement('div');
+      left.innerHTML =
+        `<span class="shop-label">${item.label}</span>` +
+        `<span class="shop-cost">$${item.cost}</span>` +
+        `<span class="shop-own">owned: ${owned}</span>`;
+
+      const btn = document.createElement('button');
+      btn.textContent = capReached ? 'Max' : 'Buy';
+      btn.disabled = !canAfford || capReached;
+      btn.onclick = () => buyItem(item.type);
+
+      row.appendChild(left);
+      row.appendChild(btn);
+      container.appendChild(row);
+    });
+  }
+
+  function renderHireTab() {
+    const container = document.getElementById('shop-items');
+    container.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.id = 'shop-roster';
+    header.textContent = `Roster: ${hostesses.length}/${ROSTER_MAX}`;
+    container.appendChild(header);
+
+    const rosterFull = hostesses.length >= ROSTER_MAX;
+    shopCandidates.forEach((c, idx) => {
+      const row = document.createElement('div');
+      row.className = 'shop-row cand-row';
+      const s = c.stats;
+
+      const left = document.createElement('div');
+      left.innerHTML =
+        `<div class="cand-name">${c.name}</div>` +
+        `<div class="cand-stats">Charm ${s.charm} · Elegance ${s.elegance} · ` +
+          `Endurance ${s.endurance} · Allure ${s.allure}</div>` +
+        `<div class="cand-cost">Hire $${c.hireCost}` +
+          `<span class="cand-comm">Commission $${c.commission}/day</span></div>`;
+
+      const canAfford = money >= c.hireCost;
+      const btn = document.createElement('button');
+      btn.textContent = rosterFull ? 'Roster full' : 'Hire';
+      btn.disabled = rosterFull || !canAfford;
+      btn.onclick = () => hireCandidate(idx);
+
+      row.appendChild(left);
+      row.appendChild(btn);
+      container.appendChild(row);
+    });
+
+    if (shopCandidates.length === 0) {
+      const none = document.createElement('div');
+      none.className = 'shop-row';
+      none.style.color = '#777';
+      none.textContent = 'No candidates available';
+      container.appendChild(none);
+    }
+  }
+
+  function buyItem(type) {
+    const item = SHOP_ITEMS.find(i => i.type === type);
+    if (!item) return;
+    if (money < item.cost) return;
+    if (type === 'bar' && getOwnedCount('bar') >= BAR_LIMIT) return;
+    money -= item.cost;
+    addToInventory(type, 1);
+    updateMoneyDisplay();
+    renderShop();
+  }
+
+  function hireCandidate(idx) {
+    const c = shopCandidates[idx];
+    if (!c) return;
+    if (hostesses.length >= ROSTER_MAX) return;
+    if (money < c.hireCost) return;
+    money -= c.hireCost;
+    const home = staffHomeFor(hostesses.length);
+    c.x = c.homeX = home.x;
+    c.y = c.homeY = home.y;
+    c.status = 'idle'; c.target = null; c.stageTarget = null;
+    hostesses.push(c);
+    shopCandidates.splice(idx, 1);
+    updateMoneyDisplay();
+    refreshPanel();
+    renderShop();
+  }
+
+  // Transient warning banner — auto-hides; sits above any open modal.
+  function flashWarn(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2800);
+  }
+
+  function openMgmt() {
+    if (dayPhase !== 'PRE_OPEN') return;
+    closeShop();                       // only one PRE_OPEN modal at a time
+    mgmtOpen = true;
+    document.getElementById('mgmt-modal').style.display = 'block';
+    renderMgmt();
+  }
+
+  function closeMgmt() {
+    mgmtOpen = false;
+    document.getElementById('mgmt-modal').style.display = 'none';
+  }
+
+  // The "Hostess Management" button is a toggle: press again to close.
+  function toggleMgmt() {
+    if (mgmtOpen) closeMgmt();
+    else openMgmt();
+  }
+
+  function renderMgmt() {
+    const container = document.getElementById('mgmt-list');
+    container.innerHTML = '';
+    document.getElementById('mgmt-title').textContent =
+      `Hostess Management — ${hostesses.length}/${ROSTER_MAX}`;
+
+    if (hostesses.length === 0) {
+      const none = document.createElement('div');
+      none.className = 'mgmt-row';
+      none.style.color = '#777';
+      none.textContent = 'No hostesses hired';
+      container.appendChild(none);
+      return;
+    }
+
+    hostesses.forEach((h, idx) => {
+      const s   = h.stats;
+      const st  = Math.round(h.stamina);
+      const col = st < STAMINA_LOCK ? '#e05a5a' : st < 50 ? '#e0c060' : '#5cc85c';
+
+      const row = document.createElement('div');
+      row.className = 'mgmt-row';
+
+      const info = document.createElement('div');
+      info.className = 'mgmt-info';
+      info.innerHTML =
+        `<div class="mgmt-name"><span style="color:${h.color}">●</span> ${h.name}</div>` +
+        `<div class="mgmt-stats">Charm ${s.charm} · Elegance ${s.elegance} · ` +
+          `Endurance ${s.endurance} · Allure ${s.allure}</div>` +
+        `<div class="mgmt-meta">Stamina <span style="color:${col}">` +
+          `${st}/${STAMINA_MAX}</span>` +
+          `<span class="mgmt-comm">Commission $${h.commission}/day</span></div>`;
+
+      const btn = document.createElement('button');
+      btn.textContent = 'Fire';
+      btn.onclick = () => fireHostess(idx);
+
+      row.appendChild(info);
+      row.appendChild(btn);
+      container.appendChild(row);
+    });
+  }
+
+  function fireHostess(idx) {
+    const h = hostesses[idx];
+    if (!h) return;
+    if (hostesses.length <= 1) {       // last one — block, no firing
+      flashWarn('You need at least 1 hostess to open the cabaret.');
+      return;
+    }
+    hostesses.splice(idx, 1);          // no refund, no commission charged
+    refreshPanel();
+    renderMgmt();
+  }
+
+  function toggleEditMode() {
+    if (dayPhase !== 'PRE_OPEN') return;
+    editMode = !editMode;
+    updatePreOpenControls();
+  }
+
+  function openCabaret() {
+    if (dayPhase !== 'PRE_OPEN') return;
+
+    const errEl  = document.getElementById('open-error');
+    const missing = [];
+    if (!obstacles.some(o => o.type === 'table')) missing.push('need at least 1 table');
+    if (!obstacles.some(o => o.type === 'bar'))   missing.push('missing bar');
+    if (hostesses.length === 0)                   missing.push('no hostesses hired');
+    if (missing.length) {
+      errEl.textContent = `Cannot open: ${missing.join(', ')}.`;
+      errEl.style.display = 'block';
+      return;
+    }
+    errEl.style.display = 'none';
+
+    dayPhase = 'OPEN';
+    editMode = false;
+    sessionTimer = SESSION_LENGTH;
+    lastTimerSec = -1;
+    spawnTimer   = SPAWN_INTERVAL;  // spawn first guest immediately
+    updatePreOpenControls();
+    updateTimerDisplay();
+  }
+
   function refreshPanel() {
     document.getElementById('panel').innerHTML =
-      hostesses.map(h =>
-        `<div><span style="color:${h.color}">●</span> ${h.name} — ${h.status}</div>`
-      ).join('');
+      hostesses.map(h => {
+        const s  = h.stats;
+        const st = Math.round(h.stamina);
+        const col = st < STAMINA_LOCK ? '#e05a5a' : st < 50 ? '#e0c060' : '#5cc85c';
+        return `<div class="hrow">
+          <div><span style="color:${h.color}">●</span> ${h.name} — ${h.status}</div>
+          <div class="sbar"><div class="sfill" style="width:${st}%;background:${col}"></div></div>
+          <div class="stat">Cha ${s.charm} · Ele ${s.elegance} · End ${s.endurance} · All ${s.allure}</div>
+        </div>`;
+      }).join('');
   }
 
   function updateEarnings() {
@@ -182,7 +932,7 @@
 
   function updateTimerDisplay() {
     const el = document.getElementById('timer');
-    if (gamePhase === 'done') { el.style.display = 'none'; return; }
+    if (gamePhase === 'done' || dayPhase === 'PRE_OPEN') { el.style.display = 'none'; return; }
     el.style.display = '';
 
     if (gamePhase === 'ending') {
@@ -206,8 +956,15 @@
     }
   }
 
-  function openModal(table) {
-    modalTable = table;
+  function hostessLabel(h) {
+    const s = h.stats;
+    return `${h.name} (Stamina: ${Math.round(h.stamina)})  ` +
+           `Charm: ${s.charm}  Elegance: ${s.elegance}  ` +
+           `Endurance: ${s.endurance}  Allure: ${s.allure}`;
+  }
+
+  // Fill the picker with idle hostesses; those below minStamina are greyed out.
+  function buildHostessPicker(minStamina, onPick) {
     const idle = hostesses.filter(h => h.status === 'idle');
     const btns = document.getElementById('modal-btns');
     btns.innerHTML = '';
@@ -216,18 +973,37 @@
     } else {
       idle.forEach(h => {
         const btn = document.createElement('button');
-        btn.textContent = h.name;
-        btn.style.background = h.color;
-        btn.style.color = '#111';
-        btn.onclick = () => assignHostess(h, table);
+        btn.textContent = hostessLabel(h);
+        if (h.stamina < minStamina) {
+          btn.disabled = true;
+          btn.style.background = '#2a2a2a';
+          btn.style.color = '#666';
+          btn.style.cursor = 'not-allowed';
+        } else {
+          btn.style.background = h.color;
+          btn.style.color = '#111';
+          btn.onclick = () => onPick(h);
+        }
         btns.appendChild(btn);
       });
     }
     document.getElementById('modal').style.display = 'block';
   }
 
+  function openModal(table) {
+    modalTable = table;
+    buildHostessPicker(STAMINA_LOCK, h => assignHostess(h, table));
+  }
+
+  function openStageModal(stage) {
+    closeStagePrompt();
+    modalStage = stage;
+    buildHostessPicker(STAGE_MIN_STAM, h => assignHostessToStage(h, stage));
+  }
+
   function closeModal() {
     modalTable = null;
+    modalStage = null;
     document.getElementById('modal').style.display = 'none';
   }
 
@@ -264,11 +1040,11 @@
     if (!table) return;
     const correct = topic === table.prefTopic;
     if (correct) {
-      table.mood = Math.min(100, table.mood + 35);
+      table.mood = Math.min(100, table.mood + 50);
       earnings += 80; updateEarnings();
       table.charmFlashCorrect = true;
     } else {
-      table.mood = Math.min(100, table.mood + 8);
+      table.mood = Math.min(100, table.mood + 4);
       table.charmFlashCorrect = false;
     }
     table.charmFlashTimer = 2;
@@ -278,10 +1054,150 @@
   }
 
   function assignHostess(hostess, table) {
+    if (hostess.stamina < STAMINA_LOCK) return;   // too tired to work
     hostess.status = 'walking';
     hostess.target = table;
     closeModal();
     refreshPanel();
+  }
+
+  // ── Pole dancing stage ────────────────────────────────────────────────────
+  function assignHostessToStage(hostess, stage) {
+    if (hostess.status !== 'idle' || hostess.stamina < STAGE_MIN_STAM) return;
+    hostess.status = 'toStage';
+    hostess.target = null;
+    hostess.stageTarget = stage;
+    stage.hostess = hostess;
+    stage.stageState = 'HOSTESS_READY';
+    closeModal();
+    refreshPanel();
+  }
+
+  function startShow(stage) {
+    const h = stage.hostess;
+    if (!h || stage.stageState !== 'HOSTESS_READY' || h.status !== 'ready') return;
+    stage.stageState = 'PERFORMING';
+    stage.performTimer = STAGE_PERFORM;
+    h.status = 'performing';
+    closeStagePrompt();
+    refreshPanel();
+  }
+
+  function openStagePrompt(stage) {
+    stagePromptStage = stage;
+    const p = document.getElementById('stage-prompt');
+    p.innerHTML = '';
+    if (stage.stageState === 'EMPTY') {
+      const info = document.createElement('div');
+      info.className = 'sp-info';
+      info.textContent = `Start Show (requires ${STAGE_MIN_STAM} Stamina)`;
+      const btn = document.createElement('button');
+      btn.textContent = 'Assign Hostess';
+      btn.onclick = () => openStageModal(stage);
+      p.appendChild(info); p.appendChild(btn);
+    } else { // HOSTESS_READY
+      const h = stage.hostess;
+      const btn = document.createElement('button');
+      if (h && h.status === 'ready') {
+        btn.textContent = 'Start Show';
+        btn.onclick = () => startShow(stage);
+      } else {
+        btn.textContent = 'Hostess en route…';
+        btn.disabled = true;
+        btn.style.background = '#2a2a2a';
+        btn.style.color = '#666';
+        btn.style.cursor = 'not-allowed';
+      }
+      p.appendChild(btn);
+    }
+    p.style.left = (stage.x + stage.w / 2) + 'px';
+    p.style.top  = Math.max(46, stage.y - 64) + 'px';
+    p.style.display = 'block';
+  }
+
+  function closeStagePrompt() {
+    stagePromptStage = null;
+    document.getElementById('stage-prompt').style.display = 'none';
+  }
+
+  function updateStages(dt) {
+    let performing = 0;
+    for (const o of obstacles) {
+      if (o.type !== 'stage') continue;
+      if (o.stageState === 'PERFORMING') {
+        o.performTimer -= dt;
+        if (o.performTimer <= 0) {
+          o.performTimer = 0;
+          const perf = o.hostess;
+          if (perf) drainStamina(perf, STAGE_DRAIN);  // a full show is tiring
+          // Sofa clients linked to this stage pay and leave automatically.
+          const eleg = perf ? RANK_MULT[perf.stats.elegance] : 1;
+          let paid = false;
+          for (const s of obstacles) {
+            if (s.type === 'sofa' && s.occupied && s.linkedStage === o) {
+              earnings += Math.round(SOFA_PAY * eleg);
+              clearSofa(s);
+              paid = true;
+            }
+          }
+          if (paid) updateEarnings();
+          o.stageState = 'COOLDOWN';
+          o.cooldownTimer = STAGE_COOLDOWN;
+        } else {
+          performing++;
+        }
+      } else if (o.stageState === 'COOLDOWN') {
+        o.cooldownTimer -= dt;
+        if (o.cooldownTimer <= 0) {
+          o.cooldownTimer = 0;
+          const h = o.hostess;
+          if (h) { h.status = 'returning'; h.stageTarget = null; }
+          o.hostess = null;
+          o.stageState = 'EMPTY';
+          refreshPanel();
+        }
+      }
+    }
+
+    // Passive crowd boost: every performing stage lifts each seated client's
+    // mood by +5 per 10 s; multiple shows stack.
+    if (performing > 0) {
+      const gain = STAGE_MOOD * performing * dt;
+      for (const o of obstacles) {
+        if (o.type === 'table' && !o.dirty && !o.abandoned &&
+            (o.occupied || o.billReady)) {
+          o.mood = Math.min(100, o.mood + gain);
+        }
+      }
+    }
+  }
+
+  function updateSofas(dt) {
+    for (const o of obstacles) {
+      if (o.type !== 'sofa' || !o.occupied) continue;
+      const st = o.linkedStage;
+      if (!o.locked) {
+        if (st && st.stageState === 'PERFORMING') {
+          // Show started in time — client stays for the whole show.
+          o.locked = true; o.waitTimer = null;
+          o.drinkRollTimer = SOFA_DRINK_INTERVAL;
+        } else {
+          o.waitTimer -= dt;
+          if (o.waitTimer <= 0) clearSofa(o);   // gave up waiting, no payment
+        }
+      } else if (st && st.stageState === 'PERFORMING' && st.hostess) {
+        // Roll drink orders while the show runs (payout/leave handled at show end).
+        o.drinkRollTimer -= dt;
+        if (o.drinkRollTimer <= 0) {
+          o.drinkRollTimer = SOFA_DRINK_INTERVAL;
+          if (!o.drinkPending) {
+            const chance = Math.min(SOFA_DRINK_CAP,
+              SOFA_DRINK_BASE * RANK_MULT[st.hostess.stats.allure]);
+            if (Math.random() < chance) o.drinkPending = true;
+          }
+        }
+      }
+    }
   }
 
   function getGrade(e) {
@@ -295,25 +1211,52 @@
   function showEndOverlay() {
     if (gamePhase === 'done') return;
     gamePhase = 'done';
+    money += earnings;        // night's tally rolls into the persistent bank
+    updateMoneyDisplay();
     document.getElementById('end-grade').textContent    = getGrade(earnings);
     document.getElementById('end-earnings').textContent = `Total: ¥${earnings}`;
     document.getElementById('end-overlay').style.display = 'flex';
     updateTimerDisplay();
   }
 
-  function resetGame() {
-    for (const o of obstacles) {
-      if (o.type === 'table') {
-        o.occupied = false; o.mood = 100; o.abandoned = false;
-        o.billReady = false; o.dirty = false;
-        o.guestTimer = null; o.extendFlash = 0;
-        o.prefHostess = null; o.prefTopic = null; o.dangerTimer = null;
-        o.charmCooldown = 0; o.charmFlashTimer = 0; o.charmFlashCorrect = false;
-      }
+  function showDayNotices(notices) {
+    const el = document.getElementById('day-summary');
+    if (!notices.length) { el.style.display = 'none'; return; }
+    el.querySelector('h3').textContent = `DAY ${dayNumber}`;
+    document.getElementById('day-summary-body').innerHTML =
+      notices.map(n => `<div>${n}</div>`).join('');
+    el.style.display = 'flex';
+  }
+
+  function closeDaySummary() {
+    document.getElementById('day-summary').style.display = 'none';
+  }
+
+  function startNextDay() {
+    dayNumber++;
+    // Daily commissions (day 2+): charge each hostess in roster order; any
+    // hostess the player can't cover leaves automatically.
+    const notices = [];
+    const kept = [];
+    for (const h of hostesses) {
+      if (money >= h.commission) { money -= h.commission; kept.push(h); }
+      else notices.push(`${h.name} left — could not cover commission ($${h.commission}).`);
     }
+    hostesses.length = 0; hostesses.push(...kept);
+    updateMoneyDisplay();
+    refreshShopCandidates();
+    showDayNotices(notices);
+
+    // Keep money, inventory and placed furniture; just reset each piece's
+    // per-night state (occupancy, timers, shows, sofa clients).
+    const carried = obstacles.map(o => createObstacle(o.type, o.x, o.y));
+    obstacles.length = 0;
+    obstacles.push(...carried);
     hostesses.forEach(h => {
       h.x = h.homeX; h.y = h.homeY; h.status = 'idle'; h.target = null;
+      h.stageTarget = null;
       h.hint = null; h.hintTimer = 0; h.hintRollTimer = 0;
+      h.stamina = STAMINA_MAX;
     });
     player.x = 200; player.y = 300;
     queue = []; escorting = null;
@@ -324,12 +1267,18 @@
     prepProgress = 0;   prepLocked     = false; hasTray = false;
     billTable = null;   billProgress   = 0;
     cleanTable = null;  cleanProgress  = 0;
-    modalTable = null;
+    modalTable = null; modalStage = null;
     gamePhase = 'playing'; sessionTimer = SESSION_LENGTH; lastTimerSec = -1;
+    dayPhase  = 'PRE_OPEN'; editMode = false;
     document.getElementById('end-overlay').style.display = 'none';
     document.getElementById('modal').style.display = 'none';
     closeCharmPopup();
+    closeStagePrompt();
+    closeShop();
+    closeMgmt();
     updateEarnings(); refreshPanel(); updateTimerDisplay();
+    updateMoneyDisplay();
+    updatePreOpenControls();
   }
 
   // ── Input ─────────────────────────────────────────────────────────────────
@@ -338,10 +1287,85 @@
     keys[e.key.toLowerCase()] = true;
     e.preventDefault();
     if (e.key.toLowerCase() === 'e') handleE();
-    if (e.key === 'Escape' && modalTable) closeModal();
+    if (e.key.toLowerCase() === 'i' && !e.repeat && dayPhase === 'PRE_OPEN') {
+      money += 100; updateMoneyDisplay();   // cheat: free cash before opening
+    }
+    if (e.key === 'Escape' && (modalTable || modalStage)) closeModal();
     if (e.key === 'Escape' && charmPopupTable) closeCharmPopup();
+    if (e.key === 'Escape' && stagePromptStage) closeStagePrompt();
+    if (e.key === 'Escape' && shopOpen) closeShop();
+    if (e.key === 'Escape' && mgmtOpen) closeMgmt();
   });
   window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+  // ── Drag & drop (edit mode only) ──────────────────────────────────────────
+  canvas.addEventListener('mousedown', e => {
+    if (!editMode || dayPhase !== 'PRE_OPEN' || shopOpen || mgmtOpen || dragState) return;
+    e.preventDefault();
+    const { x, y } = mousePos(e);
+
+    const slot = inventorySlotAt(x, y);
+    if (slot >= 0) {
+      const entry = inventory[slot];
+      if (!entry || entry.count <= 0) return;
+      const ft = FURNITURE_TYPES[entry.type];
+      dragState = { source: 'inventory', type: entry.type,
+                    gridW: ft.gridW, gridH: ft.gridH, mouseX: x, mouseY: y };
+      updateDragSnap();
+      canvas.classList.add('dragging');
+      return;
+    }
+
+    const o = obstacleAt(x, y);
+    if (o) {
+      const ft = FURNITURE_TYPES[o.type];
+      dragState = { source: 'placed', type: o.type, obstacle: o,
+                    originX: o.x, originY: o.y,
+                    gridW: ft.gridW, gridH: ft.gridH, mouseX: x, mouseY: y };
+      updateDragSnap();
+      canvas.classList.add('dragging');
+    }
+  });
+
+  window.addEventListener('mousemove', e => {
+    if (!dragState) return;
+    const { x, y } = mousePos(e);
+    dragState.mouseX = x; dragState.mouseY = y;
+    updateDragSnap();
+  });
+
+  window.addEventListener('mouseup', e => {
+    if (!dragState) return;
+    const { x, y } = mousePos(e);
+    dragState.mouseX = x; dragState.mouseY = y;
+    updateDragSnap();
+    const d = dragState;
+    dragState = null;
+    canvas.classList.remove('dragging');
+
+    const insideCanvas = x >= 0 && x < W && y >= 0 && y < H;
+
+    if (d.overBar && insideCanvas) {
+      // Released over the inventory bar.
+      if (d.source === 'placed') {
+        const i = obstacles.indexOf(d.obstacle);
+        if (i >= 0) obstacles.splice(i, 1);
+        addToInventory(d.type, 1);
+      }
+      // From inventory → no-op (item was never removed).
+      return;
+    }
+
+    if (d.valid && insideCanvas) {
+      const fx = d.ghostCol * CELL, fy = d.ghostRow * CELL;
+      if (d.source === 'inventory') {
+        if (takeFromInventory(d.type)) obstacles.push(createObstacle(d.type, fx, fy));
+      } else {
+        d.obstacle.x = fx; d.obstacle.y = fy;
+      }
+    }
+    // Invalid / off-canvas: placed furniture stays at its origin, inventory intact.
+  });
 
   // ── Helpers ───────────────────────────────────────────────────────────────
   function distToRect(px, py, rx, ry, rw, rh) {
@@ -352,23 +1376,31 @@
 
   const NONE = Object.freeze({ nearEntrance: false, seatTarget: null, assignTarget: null,
                                 charmTarget: null, nearBar: false, deliverTarget: null,
-                                billTarget: null, cleanTarget: null });
+                                billTarget: null, cleanTarget: null, stageTarget: null,
+                                sofaSeatTarget: null, sofaDeliver: null });
 
   function getContext() {
-    if (modalTable || charmPopupTable || gamePhase === 'done') return NONE;
+    if (modalTable || modalStage || charmPopupTable || stagePromptStage ||
+        gamePhase === 'done' || dayPhase !== 'OPEN') return NONE;
 
     const ez  = zones[1];
-    const bar = obstacles[0];
+    const bar = obstacles.find(o => o.type === 'bar') || null;
 
     const nearEntrance = !escorting && queue.length > 0 && gamePhase === 'playing' &&
       distToRect(player.x, player.y, ez.x, ez.y, ez.w, ez.h) < 50;
 
-    let seatTarget = null;
+    let seatTarget = null, sofaSeatTarget = null;
     if (escorting && gamePhase === 'playing') {
       for (const o of obstacles) {
         if (o.type === 'table' && !o.occupied &&
             distToRect(player.x, player.y, o.x, o.y, o.w, o.h) < 30) {
           seatTarget = o; break;
+        }
+      }
+      for (const o of obstacles) {
+        if (o.type === 'sofa' && !o.occupied &&
+            distToRect(player.x, player.y, o.x, o.y, o.w, o.h) < 30) {
+          sofaSeatTarget = o; break;
         }
       }
     }
@@ -386,8 +1418,9 @@
       }
     }
 
-    const nearBar = !hasTray && !prepLocked && !!drinkOrderTable && !escorting &&
-      gamePhase !== 'done' &&
+    const sofaOrder = obstacles.some(o => o.type === 'sofa' && o.drinkPending);
+    const nearBar = !!bar && !hasTray && !prepLocked && (!!drinkOrderTable || sofaOrder) &&
+      !escorting && gamePhase !== 'done' &&
       distToRect(player.x, player.y, bar.x, bar.y, bar.w, bar.h) < 30;
 
     let deliverTarget = null;
@@ -395,6 +1428,16 @@
         distToRect(player.x, player.y, drinkOrderTable.x, drinkOrderTable.y,
                    drinkOrderTable.w, drinkOrderTable.h) < 30) {
       deliverTarget = drinkOrderTable;
+    }
+
+    let sofaDeliver = null;
+    if (hasTray && !escorting) {
+      for (const o of obstacles) {
+        if (o.type === 'sofa' && o.drinkPending &&
+            distToRect(player.x, player.y, o.x, o.y, o.w, o.h) < 30) {
+          sofaDeliver = o; break;
+        }
+      }
     }
 
     let billTarget = null, cleanTarget = null;
@@ -415,21 +1458,43 @@
       }
     }
 
+    let stageTarget = null;
+    if (!escorting) {
+      for (const o of obstacles) {
+        if (o.type === 'stage' &&
+            (o.stageState === 'EMPTY' || o.stageState === 'HOSTESS_READY') &&
+            distToRect(player.x, player.y, o.x, o.y, o.w, o.h) < 30) {
+          stageTarget = o; break;
+        }
+      }
+    }
+
     return { nearEntrance, seatTarget, assignTarget, charmTarget,
-             nearBar, deliverTarget, billTarget, cleanTarget };
+             nearBar, deliverTarget, billTarget, cleanTarget, stageTarget,
+             sofaSeatTarget, sofaDeliver };
   }
 
   // ── Instant E actions ─────────────────────────────────────────────────────
   function handleE() {
-    if (modalTable || charmPopupTable || prepLocked || gamePhase === 'done') return;
+    if (modalTable || modalStage || charmPopupTable || stagePromptStage ||
+        shopOpen || prepLocked || gamePhase === 'done') return;
 
-    const { nearEntrance, seatTarget, assignTarget, charmTarget, deliverTarget } = getContext();
+    const { nearEntrance, seatTarget, assignTarget, charmTarget,
+            deliverTarget, stageTarget, sofaSeatTarget, sofaDeliver } = getContext();
 
     if (deliverTarget) {
       deliverTarget.mood = Math.min(100, deliverTarget.mood + 30);
       earnings += 200; updateEarnings();
       hasTray = false; drinkOrderTable = null;
       drinkOrderTimer = 30 + Math.random() * 30;
+      return;
+    }
+    if (sofaDeliver) {
+      const st = sofaDeliver.linkedStage;
+      const eleg = st && st.hostess ? RANK_MULT[st.hostess.stats.elegance] : 1;
+      earnings += Math.round(SOFA_DRINK_PAY * eleg); updateEarnings();
+      sofaDeliver.drinkPending = false;
+      hasTray = false;
       return;
     }
     if (nearEntrance) {
@@ -442,6 +1507,14 @@
       seatTarget.prefTopic   = escorting.prefTopic;
       seatTarget.guestTimer = 25 + Math.random() * 15; // patience timer: leave if no hostess assigned
       escorting = null;
+    } else if (sofaSeatTarget) {
+      sofaSeatTarget.occupied      = true;
+      sofaSeatTarget.linkedStage   = nearestStage(sofaSeatTarget);
+      sofaSeatTarget.waitTimer     = SOFA_WAIT;
+      sofaSeatTarget.locked        = false;
+      sofaSeatTarget.drinkPending  = false;
+      sofaSeatTarget.drinkRollTimer = SOFA_DRINK_INTERVAL;
+      escorting = null;
     } else if (escorting) {
       queue.unshift(escorting);
       escorting = null;
@@ -449,14 +1522,18 @@
       openCharmPopup(charmTarget);
     } else if (assignTarget) {
       openModal(assignTarget);
+    } else if (stageTarget) {
+      openStagePrompt(stageTarget);
     }
   }
 
   // ── Game systems ──────────────────────────────────────────────────────────
   function spawnGuest() {
     if (queue.length >= 3) return;
+    // Only request a hostess who is actually on the current roster.
+    const roster = hostesses.length ? hostesses : [{ name: null }];
     queue.push({ color: GUEST_COLORS[colorIdx % GUEST_COLORS.length],
-                 prefHostess: HOSTESS_NAMES[Math.floor(Math.random() * HOSTESS_NAMES.length)],
+                 prefHostess: roster[Math.floor(Math.random() * roster.length)].name,
                  prefTopic:   CHARM_TOPICS[Math.floor(Math.random() * CHARM_TOPICS.length)] });
     colorIdx++;
   }
@@ -477,7 +1554,7 @@
   }
 
   function updateTimer(dt) {
-    if (gamePhase !== 'playing') return;
+    if (dayPhase !== 'OPEN' || gamePhase !== 'playing') return;
     sessionTimer -= dt;
     if (sessionTimer <= 0) { sessionTimer = 0; startEndPhase(); }
     updateTimerDisplay();
@@ -488,6 +1565,7 @@
     queue = []; escorting = null;
     closeModal();
     closeCharmPopup();
+    closeStagePrompt();
 
     for (const o of obstacles) {
       if (o.type !== 'table') continue;
@@ -529,22 +1607,27 @@
           o.occupied = false; o.mood = 100;
           o.prefHostess = null; o.prefTopic = null; o.dangerTimer = null;
           checkAllCleared();
-        } else if (gamePhase === 'ending' || Math.random() < (serving.name !== o.prefHostess ? 0.9 : 0.5)) {
-          // Hostess present — guests leave → bill ready
-          // (wrong hostess: 90% leave chance; right hostess: 50%; ending phase: always leave)
-          o.billReady = true;
-          o.prefHostess = null; o.prefTopic = null; o.dangerTimer = null;
-          if (drinkOrderTable === o) {
-            drinkOrderTable = null; hasTray = false;
-            prepLocked = false; prepProgress = 0;
-            drinkOrderTimer = 30 + Math.random() * 30;
-          }
-          checkAllCleared();
         } else {
-          // Hostess present — guests extend stay (playing phase only)
-          earnings += 300; updateEarnings();
-          o.guestTimer = 20 + Math.random() * 25;
-          o.extendFlash = 2.5;
+          // Charm scales the base extension chance, capped at EXTEND_CAP.
+          const base = serving.name !== o.prefHostess ? EXTEND_WRONG : EXTEND_BASE;
+          const extChance = Math.min(EXTEND_CAP, base * RANK_MULT[serving.stats.charm]);
+          if (gamePhase === 'ending' || Math.random() >= extChance) {
+            // Hostess present — session ends, guests leave → bill ready
+            drainStamina(serving);
+            o.billReady = true;
+            o.prefHostess = null; o.prefTopic = null; o.dangerTimer = null;
+            if (drinkOrderTable === o) {
+              drinkOrderTable = null; hasTray = false;
+              prepLocked = false; prepProgress = 0;
+              drinkOrderTimer = 30 + Math.random() * 30;
+            }
+            checkAllCleared();
+          } else {
+            // Hostess present — guests extend stay (playing phase only)
+            earnings += 300; updateEarnings();
+            o.guestTimer = 20 + Math.random() * 25;
+            o.extendFlash = 2.5;
+          }
         }
       }
     }
@@ -585,7 +1668,7 @@
             drinkOrderTimer = 30 + Math.random() * 30;
           }
           const hh = hostesses.find(h => h.target === o);
-          if (hh) { hh.status = 'returning'; hh.target = null; hh.hint = null; refreshPanel(); }
+          if (hh) { drainStamina(hh); hh.status = 'returning'; hh.target = null; hh.hint = null; refreshPanel(); }
           o.occupied = false; o.dirty = true;
           checkAllCleared();
           continue;
@@ -594,6 +1677,8 @@
 
       // Mood hit 0 (only reachable when not in danger, since decay halts then)
       if (o.mood === 0 && !o.abandoned && !o.billReady) {
+        const hh = hostesses.find(h => h.target === o);
+        if (hh) drainStamina(hh);
         o.guestTimer = null; o.prefHostess = null; o.prefTopic = null;
         if (drinkOrderTable === o) {
           drinkOrderTable = null; hasTray = false;
@@ -637,10 +1722,14 @@
     if (gamePhase === 'done' || drinkOrderTable) return;
     drinkOrderTimer -= dt;
     if (drinkOrderTimer > 0) return;
+    drinkOrderTimer = 30 + Math.random() * 30;          // reset regardless of outcome
     const eligible = obstacles.filter(o => o.type === 'table' && o.occupied && !o.abandoned);
-    if (eligible.length > 0)
-      drinkOrderTable = eligible[Math.floor(Math.random() * eligible.length)];
-    drinkOrderTimer = 30 + Math.random() * 30;
+    if (eligible.length === 0) return;
+    const table  = eligible[Math.floor(Math.random() * eligible.length)];
+    const server = hostesses.find(h => h.target === table && h.status === 'serving');
+    const allure = server ? RANK_MULT[server.stats.allure] : 1;
+    const chance = Math.min(DRINK_CAP, DRINK_BASE * allure);
+    if (Math.random() < chance) drinkOrderTable = table;
   }
 
   function updateBillAndClean(dt) {
@@ -657,9 +1746,10 @@
       if (billTable !== billTarget) { billTable = billTarget; billProgress = 0; }
       billProgress += dt;
       if (billProgress >= BILL_DURATION) {
-        const earned = Math.round(500 * (billTable.mood / 100));
-        earnings += earned; updateEarnings();
         const hh = hostesses.find(h => h.target === billTable);
+        const eleg = hh ? RANK_MULT[hh.stats.elegance] : 1;
+        const earned = Math.round(500 * eleg * (billTable.mood / 100));
+        earnings += earned; updateEarnings();
         if (hh) { hh.status = 'returning'; hh.target = null; hh.hint = null; refreshPanel(); }
         billTable.billReady = false; billTable.dirty = true; billTable.occupied = false;
         billTable = null; billProgress = 0;
@@ -688,9 +1778,11 @@
   function updateHostesses(dt) {
     let anyChanged = false;
     for (const h of hostesses) {
-      if (h.status !== 'walking' && h.status !== 'returning') continue;
-      const tx = h.status === 'returning' ? h.homeX : h.target.x + h.target.w / 2;
-      const ty = h.status === 'returning' ? h.homeY : h.target.y + h.target.h / 2;
+      let tx, ty;
+      if (h.status === 'walking')        { tx = h.target.x + h.target.w / 2; ty = h.target.y + h.target.h / 2; }
+      else if (h.status === 'toStage')   { tx = h.stageTarget.x + h.stageTarget.w / 2; ty = h.stageTarget.y + h.stageTarget.h / 2; }
+      else if (h.status === 'returning') { tx = h.homeX; ty = h.homeY; }
+      else continue;
       const dx = tx - h.x, dy = ty - h.y;
       const dist = Math.hypot(dx, dy);
       if (dist < 4) {
@@ -706,6 +1798,9 @@
             const others = CHARM_TOPICS.filter(t => t !== correct);
             h.hint = others[Math.floor(Math.random() * others.length)];
           }
+        } else if (h.status === 'toStage') {
+          h.status = 'ready';                       // waiting on stage for the show
+          if (h.stageTarget) h.stageTarget.stageState = 'HOSTESS_READY';
         } else {
           h.status = 'idle';
           h.hint = null;
@@ -717,6 +1812,20 @@
       }
     }
     if (anyChanged) refreshPanel();
+  }
+
+  function inStaffArea(h) {
+    const z = zones.find(z => z.label === 'STAFF');
+    return !!z && h.x >= z.x && h.x <= z.x + z.w &&
+                  h.y >= z.y && h.y <= z.y + z.h;
+  }
+
+  function updateStamina(dt) {
+    for (const h of hostesses) {
+      if (h.status === 'idle' && inStaffArea(h) && h.stamina < STAMINA_MAX) {
+        h.stamina = Math.min(STAMINA_MAX, h.stamina + STAMINA_REGEN * dt);
+      }
+    }
   }
 
   function updateHints(dt) {
@@ -749,15 +1858,17 @@
   function update(dt) {
     updateTimer(dt);
 
-    if (gamePhase === 'playing') {
-      spawnTimer += dt;
-      if (spawnTimer >= SPAWN_INTERVAL) { spawnGuest(); spawnTimer -= SPAWN_INTERVAL; }
+    if (dayPhase === 'OPEN') {
+      if (gamePhase === 'playing') {
+        spawnTimer += dt;
+        if (spawnTimer >= SPAWN_INTERVAL) { spawnGuest(); spawnTimer -= SPAWN_INTERVAL; }
+      }
+      updateDrinkOrder(dt);
+      updateGuestTimers(dt);
     }
 
-    updateDrinkOrder(dt);
-    updateGuestTimers(dt);
-
-    if (!modalTable && !charmPopupTable && !prepLocked && gamePhase !== 'done') {
+    if (!modalTable && !modalStage && !charmPopupTable && !stagePromptStage &&
+        !shopOpen && !dragState && !prepLocked && gamePhase !== 'done') {
       let dx = 0, dy = 0;
       if (keys['w']) dy -= 1;
       if (keys['s']) dy += 1;
@@ -766,8 +1877,8 @@
       if (dx !== 0 && dy !== 0) { dx /= Math.SQRT2; dy /= Math.SQRT2; }
       player.x += dx * SPEED * dt;
       player.y += dy * SPEED * dt;
-      player.x = Math.max(WALL + R, Math.min(W - WALL - R, player.x));
-      player.y = Math.max(WALL + R, Math.min(H - WALL - R, player.y));
+      player.x = Math.max(WALL + R, Math.min(ROOM_W - WALL - R, player.x));
+      player.y = Math.max(WALL + R, Math.min(ROOM_H - WALL - R, player.y));
       resolveObstacles();
     }
 
@@ -777,12 +1888,20 @@
       escorting.y += (player.y - escorting.y) * f;
     }
 
-    updateMood(dt);
-    updateBarPrep(dt);
-    updateCharmCooldowns(dt);
-    updateBillAndClean(dt);
-    updateHostesses(dt);
-    updateHints(dt);
+    if (dayPhase === 'OPEN') {
+      updateMood(dt);
+      updateBarPrep(dt);
+      updateCharmCooldowns(dt);
+      updateBillAndClean(dt);
+      updateStages(dt);
+      updateSofas(dt);
+      updateHostesses(dt);
+      updateStamina(dt);
+      updateHints(dt);
+
+      panelTimer += dt;
+      if (panelTimer >= PANEL_REFRESH) { panelTimer -= PANEL_REFRESH; refreshPanel(); }
+    }
   }
 
   // ── Draw helpers ──────────────────────────────────────────────────────────
@@ -867,6 +1986,113 @@
     ctx.restore();
   }
 
+  function drawGrid() {
+    const gridBottom = GRID_ROWS * CELL;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let c = 0; c <= GRID_COLS; c++) {
+      const x = c * CELL + 0.5;
+      ctx.moveTo(x, 0); ctx.lineTo(x, gridBottom);
+    }
+    for (let r = 0; r <= GRID_ROWS; r++) {
+      const y = r * CELL + 0.5;
+      ctx.moveTo(0, y); ctx.lineTo(GRID_COLS * CELL, y);
+    }
+    ctx.stroke();
+
+    // Wall-cell shading: the outer wall ring cannot hold furniture.
+    ctx.fillStyle = 'rgba(255,80,80,0.06)';
+    ctx.fillRect(0, 0, GRID_COLS * CELL, WALL_CELLS * CELL);
+    ctx.fillRect(0, (GRID_ROWS - WALL_CELLS) * CELL, GRID_COLS * CELL, WALL_CELLS * CELL);
+    ctx.fillRect(0, WALL_CELLS * CELL, WALL_CELLS * CELL, (GRID_ROWS - 2 * WALL_CELLS) * CELL);
+    ctx.fillRect((GRID_COLS - WALL_CELLS) * CELL, WALL_CELLS * CELL,
+                 WALL_CELLS * CELL, (GRID_ROWS - 2 * WALL_CELLS) * CELL);
+
+    // Placeable-area outline.
+    ctx.strokeStyle = 'rgba(160,200,255,0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(WALL_CELLS * CELL + 0.5, WALL_CELLS * CELL + 0.5,
+                   (GRID_COLS - 2 * WALL_CELLS) * CELL - 1,
+                   (GRID_ROWS - 2 * WALL_CELLS) * CELL - 1);
+    ctx.restore();
+  }
+
+  function drawInventoryBar() {
+    const barY = H - HUD_HEIGHT - HUD_BOTTOM_OFFSET;
+    ctx.save();
+    ctx.fillStyle = '#15151a';
+    ctx.fillRect(0, barY, W, HUD_HEIGHT);
+    ctx.strokeStyle = '#444';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, barY + 0.5); ctx.lineTo(W, barY + 0.5); ctx.stroke();
+
+    const SLOT = 64, GAP = 8, PAD = 12;
+    const dimSlot = dragState && dragState.source === 'inventory'
+      ? inventory.findIndex(it => it.type === dragState.type) : -1;
+    inventory.forEach((item, i) => {
+      const type = FURNITURE_TYPES[item.type];
+      if (!type) return;
+      const cx = PAD + i * (SLOT + GAP);
+      const cy = barY + (HUD_HEIGHT - SLOT) / 2;
+      ctx.globalAlpha = i === dimSlot ? 0.4 : 1;
+      // slot background
+      ctx.fillStyle = '#23232a';
+      ctx.fillRect(cx, cy, SLOT, SLOT);
+      ctx.strokeStyle = '#3a3a44';
+      ctx.strokeRect(cx + 0.5, cy + 0.5, SLOT - 1, SLOT - 1);
+      // furniture preview rectangle (scaled to fit slot, aspect-correct)
+      const maxPrev = SLOT - 22;
+      const scale = Math.min(maxPrev / (type.gridW * CELL), maxPrev / (type.gridH * CELL));
+      const pw = type.gridW * CELL * scale;
+      const ph = type.gridH * CELL * scale;
+      ctx.fillStyle = type.color;
+      ctx.fillRect(cx + (SLOT - pw) / 2, cy + 6, pw, ph);
+      // label centred at the bottom of the slot
+      ctx.fillStyle = '#ddd';
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.fillText(type.label, cx + SLOT / 2, cy + SLOT - 3);
+      // count badge
+      ctx.fillStyle = item.count > 0 ? '#e0cc80' : '#666';
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+      ctx.fillText('×' + item.count, cx + SLOT - 4, cy + 4);
+      ctx.globalAlpha = 1;
+    });
+
+    // Drop-target hint while dragging over the bar.
+    if (dragState && dragState.overBar) {
+      const placed = dragState.source === 'placed';
+      ctx.fillStyle   = placed ? 'rgba(255,170,60,0.16)' : 'rgba(150,150,150,0.16)';
+      ctx.fillRect(0, barY, W, HUD_HEIGHT);
+      ctx.strokeStyle = placed ? '#ffaa40' : '#999';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(2, barY + 2, W - 4, HUD_HEIGHT - 4);
+      ctx.fillStyle = '#eee';
+      ctx.font = 'bold 13px monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(placed ? 'Release: return to inventory' : 'Release: cancel',
+                   W / 2, barY + HUD_HEIGHT / 2);
+    }
+    ctx.restore();
+  }
+
+  function drawGhost() {
+    if (!dragState || dragState.overBar) return;
+    const d = dragState;
+    const x = d.ghostCol * CELL, y = d.ghostRow * CELL;
+    const w = d.gridW * CELL, h = d.gridH * CELL;
+    ctx.save();
+    ctx.fillStyle   = d.valid ? 'rgba(80,220,100,0.38)' : 'rgba(220,70,70,0.38)';
+    ctx.strokeStyle = d.valid ? '#5cff80' : '#ff6060';
+    ctx.lineWidth = 2;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+    ctx.restore();
+  }
+
   function drawProgressBar(cx, topY, pct, color) {
     ctx.fillStyle = '#222';
     ctx.fillRect(cx - 21, topY - 1, 42, 8);
@@ -874,15 +2100,101 @@
     ctx.fillRect(cx - 20, topY, Math.max(0, pct) * 40, 6);
   }
 
+  function roundRectPath(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y,     x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x,     y + h, r);
+    ctx.arcTo(x,     y + h, x,     y,     r);
+    ctx.arcTo(x,     y,     x + w, y,     r);
+    ctx.closePath();
+  }
+
+  // Sofa: a small rounded couch; warm terracotta, distinct from tables.
+  function drawSofa(o) {
+    const cx = o.x + o.w / 2;
+    ctx.save();
+    roundRectPath(o.x + 3, o.y + 3, o.w - 6, o.h - 6, 7);
+    ctx.fillStyle = o.occupied ? '#d8814a' : '#9c5230';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1; ctx.stroke();
+    if (o.occupied) {
+      ctx.fillStyle = '#ffe2c4';
+      ctx.beginPath(); ctx.arc(cx, o.y + o.h / 2, 5, 0, Math.PI * 2); ctx.fill();
+      if (!o.locked && o.waitTimer != null) {
+        const sec = Math.ceil(o.waitTimer);
+        ctx.fillStyle = sec <= 10 ? '#ff5555' : 'rgba(225,225,225,0.85)';
+        ctx.font = 'bold 9px monospace';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+        ctx.fillText(sec + 's', cx, o.y - 3);
+      }
+      if (o.drinkPending) drawDrinkIcon(cx, o.y - 16);
+    }
+    ctx.restore();
+  }
+
+  // Pole dancing stage: a circle inscribed in its 3×3 footprint.
+  function drawStage(o) {
+    const cx = o.x + o.w / 2, cy = o.y + o.h / 2, rad = o.w / 2 - 2;
+    let base = '#7a4fb0';                                  // warm purple
+    if (o.stageState === 'PERFORMING') {
+      const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 170);
+      base = `rgb(${150 + Math.round(70 * pulse)},80,205)`;
+    } else if (o.stageState === 'COOLDOWN') {
+      base = '#46345f';
+    }
+    ctx.save();
+    ctx.fillStyle = base;
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // pole
+    ctx.strokeStyle = 'rgba(235,225,255,0.7)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(cx, cy - rad * 0.62); ctx.lineTo(cx, cy + rad * 0.62); ctx.stroke();
+    // base label
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.font = 'bold 9px monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('STAGE', cx, cy + rad * 0.78);
+    // assigned hostess name above the stage
+    if (o.hostess) {
+      ctx.fillStyle = o.hostess.color;
+      ctx.font = 'bold 10px monospace';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(o.hostess.name, cx, o.y - 6);
+    }
+    // show countdown above the stage while performing
+    if (o.stageState === 'PERFORMING') {
+      ctx.fillStyle = '#ffd24a';
+      ctx.font = 'bold 11px monospace';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('★ ' + Math.ceil(o.performTimer) + 's', cx, o.y - 18);
+    }
+    // state caption below the stage
+    let cap = '';
+    if      (o.stageState === 'HOSTESS_READY') cap = 'READY';
+    else if (o.stageState === 'COOLDOWN')      cap = 'COOLDOWN ' + Math.ceil(o.cooldownTimer) + 's';
+    if (cap) {
+      ctx.fillStyle = '#e6d8ff';
+      ctx.font = 'bold 9px monospace';
+      ctx.textBaseline = 'top';
+      ctx.fillText(cap, cx, o.y + o.h + 3);
+    }
+    ctx.restore();
+  }
+
   // ── Main draw ─────────────────────────────────────────────────────────────
   function draw() {
-    ctx.fillStyle = '#3a3530'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#15151a'; ctx.fillRect(0, 0, W, H);          // HUD reservation base
+    ctx.fillStyle = '#3a3530'; ctx.fillRect(0, 0, ROOM_W, ROOM_H); // room floor
 
     ctx.fillStyle = '#5c5c5c';
-    ctx.fillRect(0,        0,        W,    WALL);
-    ctx.fillRect(0,        H - WALL, W,    WALL);
-    ctx.fillRect(0,        0,        WALL, H);
-    ctx.fillRect(W - WALL, 0,        WALL, H);
+    ctx.fillRect(0,             0,             ROOM_W, WALL);
+    ctx.fillRect(0,             ROOM_H - WALL, ROOM_W, WALL);
+    ctx.fillRect(0,             0,             WALL,   ROOM_H);
+    ctx.fillRect(ROOM_W - WALL, 0,             WALL,   ROOM_H);
+
+    if (editMode) drawGrid();
 
     for (const z of zones) {
       ctx.fillStyle = z.fill; ctx.fillRect(z.x, z.y, z.w, z.h);
@@ -893,6 +2205,9 @@
 
     // Furniture — state priority: dirty > billReady > abandoned > occupied > empty
     for (const o of obstacles) {
+      if (dragState && dragState.source === 'placed' && dragState.obstacle === o) continue;
+      if (o.type === 'stage') { drawStage(o); continue; }
+      if (o.type === 'sofa')  { drawSofa(o);  continue; }
       let fillColor = o.color, label = o.label, labelColor;
       if (o.type === 'table') {
         if (o.dirty) {
@@ -1040,16 +2355,20 @@
       drawProgressBar(player.x, promptY, cleanProgress / CLEAN_DURATION, '#e08830');
     } else {
       const { nearEntrance, seatTarget, assignTarget, charmTarget,
-              nearBar, deliverTarget, billTarget, cleanTarget } = getContext();
-      const prompt = billTarget    ? 'Hold E: collect bill (2s)'
-                   : cleanTarget   ? 'Hold E: clean table (4s)'
-                   : deliverTarget ? 'E: deliver drinks'
-                   : nearBar       ? 'Hold E: prepare drinks'
-                   : nearEntrance  ? 'E: pick up guest'
-                   : seatTarget    ? 'E: seat guest'
-                   : escorting     ? 'E: return to queue'
-                   : assignTarget  ? 'E: assign hostess'
-                   : charmTarget   ? 'E: charm'
+              nearBar, deliverTarget, billTarget, cleanTarget, stageTarget,
+              sofaSeatTarget, sofaDeliver } = getContext();
+      const prompt = billTarget     ? 'Hold E: collect bill (2s)'
+                   : cleanTarget    ? 'Hold E: clean table (4s)'
+                   : deliverTarget  ? 'E: deliver drinks'
+                   : sofaDeliver    ? 'E: deliver drinks'
+                   : nearBar        ? 'Hold E: prepare drinks'
+                   : nearEntrance   ? 'E: pick up guest'
+                   : seatTarget     ? 'E: seat guest'
+                   : sofaSeatTarget ? 'E: seat at sofa'
+                   : escorting      ? 'E: return to queue'
+                   : assignTarget   ? 'E: assign hostess'
+                   : charmTarget    ? 'E: charm'
+                   : stageTarget    ? 'E: open stage'
                    : '';
       if (prompt) {
         const above = player.y - R - 8;
@@ -1062,6 +2381,8 @@
         ctx.restore();
       }
     }
+
+    if (editMode) { drawInventoryBar(); drawGhost(); }
   }
 
   // ── Loop ─────────────────────────────────────────────────────────────────
@@ -1074,9 +2395,12 @@
     requestAnimationFrame(loop);
   }
 
+  refreshShopCandidates();
   refreshPanel();
   updateEarnings();
+  updateMoneyDisplay();
   updateTimerDisplay();
+  updatePreOpenControls();
   requestAnimationFrame(loop);
 </script>
 </body>
