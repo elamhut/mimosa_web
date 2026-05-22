@@ -340,6 +340,13 @@
   const GUEST_COLORS   = ['#e05a5a', '#5aa0e0', '#e0a05a', '#a05ae0', '#5ae0a0'];
   const CHARM_TOPICS   = ['Joke', 'Business', 'Life', 'Compliment'];
 
+  // Entrance queue — guests grow impatient and eventually give up and leave.
+  const QUEUE_MOOD_MIN = 50;   // queue mood spawns random in [MIN, MAX]
+  const QUEUE_MOOD_MAX = 80;
+  const QUEUE_GRACE    = 15;   // s in queue before queue mood starts to fall
+  const QUEUE_DECAY    = 0.5;  // queue mood lost per second after the grace period
+  const QUEUE_LEAVE    = 20;   // at/below this queue mood the guest leaves the queue
+
   // ── Hostess stats ────────────────────────────────────────────────────────
   const STAT_RANKS = ['F','D','C','B','A','S','SS','SSS'];
   const RANK_MULT = {
@@ -563,6 +570,7 @@
         occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false,
         guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null,
         dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false,
+        moodFlashTimer: 0, prevMood: 100, swingTimer: 0,
       });
     } else if (type === 'stage') {
       Object.assign(o, {
@@ -1040,15 +1048,15 @@
     if (!table) return;
     const correct = topic === table.prefTopic;
     if (correct) {
-      table.mood = Math.min(100, table.mood + 50);
+      table.mood = Math.min(100, table.mood + 25);
       earnings += 80; updateEarnings();
       table.charmFlashCorrect = true;
     } else {
-      table.mood = Math.min(100, table.mood + 4);
+      table.mood = Math.min(100, table.mood + 5);
       table.charmFlashCorrect = false;
     }
     table.charmFlashTimer = 2;
-    table.charmCooldown = 8;
+    table.charmCooldown = 20;
     // If charm pushed mood above 20, clear danger
     if (table.dangerTimer !== null && table.mood > 20) table.dangerTimer = null;
   }
@@ -1057,6 +1065,7 @@
     if (hostess.stamina < STAMINA_LOCK) return;   // too tired to work
     hostess.status = 'walking';
     hostess.target = table;
+    table.moodFlashTimer = 3;   // surface the mood emoji on assignment
     closeModal();
     refreshPanel();
   }
@@ -1502,7 +1511,7 @@
       guest.x = player.x; guest.y = player.y;
       escorting = guest;
     } else if (seatTarget) {
-      seatTarget.occupied = true; seatTarget.mood = 100; seatTarget.abandoned = false;
+      seatTarget.occupied = true; seatTarget.mood = escorting.queueMood; seatTarget.abandoned = false;
       seatTarget.prefHostess = escorting.prefHostess;
       seatTarget.prefTopic   = escorting.prefTopic;
       seatTarget.guestTimer = 25 + Math.random() * 15; // patience timer: leave if no hostess assigned
@@ -1534,8 +1543,23 @@
     const roster = hostesses.length ? hostesses : [{ name: null }];
     queue.push({ color: GUEST_COLORS[colorIdx % GUEST_COLORS.length],
                  prefHostess: roster[Math.floor(Math.random() * roster.length)].name,
-                 prefTopic:   CHARM_TOPICS[Math.floor(Math.random() * CHARM_TOPICS.length)] });
+                 prefTopic:   CHARM_TOPICS[Math.floor(Math.random() * CHARM_TOPICS.length)],
+                 queueMood:   QUEUE_MOOD_MIN + Math.random() * (QUEUE_MOOD_MAX - QUEUE_MOOD_MIN),
+                 waitTime:    0 });
     colorIdx++;
+  }
+
+  // Queued guests grow impatient: after a grace period their queue mood falls,
+  // and a guest who drops to QUEUE_LEAVE gives up and leaves (no penalty). Mood
+  // stops falling the moment they're grabbed (they're no longer in `queue`).
+  function updateQueue(dt) {
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const g = queue[i];
+      g.waitTime += dt;
+      if (g.waitTime <= QUEUE_GRACE) continue;
+      g.queueMood -= QUEUE_DECAY * dt;
+      if (g.queueMood <= QUEUE_LEAVE) queue.splice(i, 1);
+    }
   }
 
   function resolveObstacles() {
@@ -1608,9 +1632,11 @@
           o.prefHostess = null; o.prefTopic = null; o.dangerTimer = null;
           checkAllCleared();
         } else {
-          // Charm scales the base extension chance, capped at EXTEND_CAP.
+          // Base extension chance is scaled by the current mood tier, then by
+          // Charm, and capped at EXTEND_CAP (80%). Mood ≤20 → 0% (automatic leave).
           const base = serving.name !== o.prefHostess ? EXTEND_WRONG : EXTEND_BASE;
-          const extChance = Math.min(EXTEND_CAP, base * RANK_MULT[serving.stats.charm]);
+          const moodMult = o.mood <= 20 ? 0 : o.mood <= 50 ? 0.5 : o.mood <= 80 ? 1.0 : 1.3;
+          const extChance = Math.min(EXTEND_CAP, base * moodMult * RANK_MULT[serving.stats.charm]);
           if (gamePhase === 'ending' || Math.random() >= extChance) {
             // Hostess present — session ends, guests leave → bill ready
             drainStamina(serving);
@@ -1638,7 +1664,7 @@
       if (o.type !== 'table') continue;
       if ((!o.occupied && !o.billReady) || o.dirty) continue;
 
-      // Mood decay halts once danger starts — 10 s window is the final chance
+      // Mood decay halts once danger starts — 15 s window is the final chance
       if (o.dangerTimer === null) {
         const serving = hostesses.find(h => h.target === o && h.status === 'serving');
         const hasHostess = hostesses.some(h => h.target === o);
@@ -1653,7 +1679,7 @@
       // Enter danger when mood reaches ≤20 on an active (non-bill, non-abandoned) table
       if (o.mood <= 20 && o.mood > 0 && o.dangerTimer === null &&
           o.occupied && !o.abandoned && !o.billReady) {
-        o.dangerTimer = 10;
+        o.dangerTimer = 15;
       }
 
       // Tick danger countdown
@@ -1700,6 +1726,46 @@
       if (o.type !== 'table') continue;
       if (o.charmCooldown > 0)   o.charmCooldown   = Math.max(0, o.charmCooldown   - dt);
       if (o.charmFlashTimer > 0) o.charmFlashTimer  = Math.max(0, o.charmFlashTimer - dt);
+    }
+  }
+
+  // Show the mood emoji for 3 s after any discrete mood change. Gradual per-frame
+  // decay/stage-boost stays well under the 0.5 threshold, so only real swings
+  // (charm, drink delivery, seating, etc.) trip the flash; re-tripping resets 3 s.
+  function updateMoodFlash(dt) {
+    for (const o of obstacles) {
+      if (o.type !== 'table') continue;
+      if (o.moodFlashTimer > 0) o.moodFlashTimer = Math.max(0, o.moodFlashTimer - dt);
+      if (Math.abs(o.mood - o.prevMood) >= 0.5) o.moodFlashTimer = 3;
+      o.prevMood = o.mood;
+    }
+  }
+
+  // One periodic mood swing for a served table, weighted by the assigned
+  // hostess's Charm and stamina (favorability). Lucky tables drift up, unlucky
+  // ones down. Always surfaces the emoji.
+  function applySwing(o, h) {
+    const favorability = RANK_MULT[h.stats.charm] * 0.7 + (h.stamina / 100) * 0.3;
+    const positive  = Math.random() < favorability / 2 + 0.05;
+    const magnitude = 5 + Math.floor(Math.random() * 8);   // 5–12 inclusive
+    o.mood = Math.max(0, Math.min(100, o.mood + (positive ? magnitude : -magnitude)));
+    o.moodFlashTimer = 3;
+  }
+
+  // Each table with a seated guest and an assigned hostess swings its mood every
+  // 8–14 s. The timer arms when service begins and disarms when it ends.
+  function updateSwings(dt) {
+    for (const o of obstacles) {
+      if (o.type !== 'table') continue;
+      const active = o.occupied && !o.billReady && !o.abandoned && !o.dirty;
+      const h = active ? hostesses.find(x => x.target === o) : null;
+      if (!h) { o.swingTimer = 0; continue; }       // no active service → no swings
+      if (o.swingTimer <= 0) o.swingTimer = 8 + Math.random() * 6;  // arm
+      o.swingTimer -= dt;
+      if (o.swingTimer <= 0) {
+        applySwing(o, h);
+        o.swingTimer = 8 + Math.random() * 6;       // reset to a fresh 8–14 s
+      }
     }
   }
 
@@ -1862,6 +1928,7 @@
       if (gamePhase === 'playing') {
         spawnTimer += dt;
         if (spawnTimer >= SPAWN_INTERVAL) { spawnGuest(); spawnTimer -= SPAWN_INTERVAL; }
+        updateQueue(dt);
       }
       updateDrinkOrder(dt);
       updateGuestTimers(dt);
@@ -1890,6 +1957,7 @@
 
     if (dayPhase === 'OPEN') {
       updateMood(dt);
+      updateSwings(dt);
       updateBarPrep(dt);
       updateCharmCooldowns(dt);
       updateBillAndClean(dt);
@@ -1898,6 +1966,7 @@
       updateHostesses(dt);
       updateStamina(dt);
       updateHints(dt);
+      updateMoodFlash(dt);
 
       panelTimer += dt;
       if (panelTimer >= PANEL_REFRESH) { panelTimer -= PANEL_REFRESH; refreshPanel(); }
@@ -1914,22 +1983,38 @@
     ctx.restore();
   }
 
-  function drawMoodBar(o) {
-    const barW = 40, barH = 6;
-    const bx = o.x + (o.w - barW) / 2, by = o.y - 18;
-    ctx.fillStyle = '#1a1a1a';
-    ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
-    if (o.dangerTimer !== null) {
-      const flash = Math.floor(performance.now() / 220) % 2 === 0;
-      ctx.fillStyle = flash ? '#ff2020' : '#881010';
-      ctx.fillRect(bx, by, (o.mood / 100) * barW, barH);
-    } else {
-      const pct = o.mood / 100;
-      if (pct > 0) {
-        ctx.fillStyle = pct > 0.6 ? '#5cc85c' : pct > 0.3 ? '#e0a030' : '#cc4040';
-        ctx.fillRect(bx, by, pct * barW, barH);
-      }
-    }
+  // 0-100 mood → one of five faces.
+  function moodEmoji(mood) {
+    if (mood <= 20) return '😡';
+    if (mood <= 40) return '😟';
+    if (mood <= 60) return '😐';
+    if (mood <= 80) return '🙂';
+    return '😄';
+  }
+
+  // Mood emoji above a seated table. Shown when: mood ≤ 30 (warning light),
+  // within 3 s of a mood change (moodFlashTimer), the player is in charm range,
+  // or danger is active (angry face pinned). Otherwise hidden.
+  function drawMoodEmoji(o) {
+    if (!((o.occupied || o.billReady) && !o.dirty && !o.abandoned)) return;
+    const danger  = o.dangerTimer !== null;
+    const inRange = distToRect(player.x, player.y, o.x, o.y, o.w, o.h) < 30;
+    if (!(danger || o.mood <= 30 || o.moodFlashTimer > 0 || inRange)) return;
+    ctx.save();
+    ctx.font = '26px "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(danger ? '😡' : moodEmoji(o.mood), o.x + o.w / 2, o.y - 20);
+    ctx.restore();
+  }
+
+  // Pulsing red outline around a table during its danger window.
+  function drawDangerBorder(o) {
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 180);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255,45,45,${0.45 + 0.55 * pulse})`;
+    ctx.lineWidth = 2 + 2.5 * pulse;
+    ctx.strokeRect(o.x - 3, o.y - 3, o.w + 6, o.h + 6);
+    ctx.restore();
   }
 
   function drawDrinkIcon(cx, cy) {
@@ -2214,13 +2299,11 @@
           fillColor = '#5a4020'; label = 'DIRTY';
         } else if (o.billReady) {
           fillColor = '#3d5a3d'; label = 'OCCUPIED';
-          drawMoodBar(o);
           drawBillIcon(o.x + o.w / 2, o.y - 28);
         } else if (o.abandoned) {
           fillColor = '#3a2525'; label = 'ABANDONED'; labelColor = 'rgba(200,80,80,0.85)';
         } else if (o.occupied) {
           fillColor = '#3d5a3d'; label = 'OCCUPIED';
-          drawMoodBar(o);
           if (o === drinkOrderTable) drawDrinkIcon(o.x + o.w / 2, o.y - 28);
 
           // Preferred hostess label — hide once a hostess is assigned
@@ -2291,6 +2374,10 @@
       }
       ctx.fillStyle = fillColor; ctx.fillRect(o.x, o.y, o.w, o.h);
       drawLabel(label, o.x, o.y, o.w, o.h, labelColor);
+      if (o.type === 'table') {
+        if (o.dangerTimer !== null) drawDangerBorder(o);
+        drawMoodEmoji(o);
+      }
     }
 
     // Hostesses
@@ -2313,8 +2400,16 @@
       const sx = ez.x + (ez.w - (queue.length * sp - 6)) / 2 + GUEST_R;
       const cy = ez.y + ez.h / 2;
       queue.forEach((g, i) => {
+        const gx = sx + i * sp;
         ctx.fillStyle = g.color;
-        ctx.beginPath(); ctx.arc(sx + i * sp, cy, GUEST_R, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(gx, cy, GUEST_R, 0, Math.PI * 2); ctx.fill();
+        // Queue-mood face above each guest — sinks as the wait drags on, so the
+        // player can triage who to escort first.
+        ctx.save();
+        ctx.font = '18px "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(moodEmoji(g.queueMood), gx, cy - GUEST_R - 9);
+        ctx.restore();
       });
     }
 

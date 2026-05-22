@@ -155,9 +155,9 @@ hint, hintTimer, hintRollTimer, stamina, stats, statSum, hireCost, commission }`
 ### Charm system (popup)
 - Tap E near a served table (a hostess `status === 'serving'` on it,
   `charmCooldown === 0`) → 4-option `#charm-popup`.
-- Correct topic (`=== table.prefTopic`): +50 mood, +80¥, green ✓ flash.
-- Wrong topic: +4 mood, no earnings, yellow ✗ flash.
-- 8s cooldown after any attempt; `charmFlashTimer` drives the fading ✓/✗.
+- Correct topic (`=== table.prefTopic`): +25 mood, +80¥, green ✓ flash.
+- Wrong topic: +5 mood, no earnings, yellow ✗ flash.
+- 20s cooldown after any attempt; `charmFlashTimer` drives the fading ✓/✗.
 - Charm that lifts mood above 20 cancels an active danger window.
 
 ### Hint system
@@ -170,14 +170,40 @@ player is within 70px of her table.
 
 ### Mood & danger
 - Decay rate: no hostess 1.0/s, hostess present 0.7/s, wrong hostess 1.4/s.
-- mood ≤ 20 → 10s danger window (`dangerTimer`); decay halts during it; charm
+- mood ≤ 20 → 15s danger window (`dangerTimer`); decay halts during it; charm
   above 20 cancels it. Expiry → angry departure (dirty table, no bill).
 - mood hitting 0 outside danger → `abandoned` (playing) or `billReady` (ending).
+- **Swings** (`updateSwings`/`applySwing`): a served table (occupied, assigned
+  hostess, not bill/abandoned/dirty) swings its mood every `swingTimer` 8–14s.
+  Direction is weighted by `favorability = charm_mult*0.7 + stamina/100*0.3`
+  (positive if `rand < favorability/2 + 0.05`); magnitude is a random 5–12, mood
+  clamped 0–100, and each swing trips the 3s emoji flash.
+- **Display**: mood is shown as an emoji face above the table (`moodEmoji`/
+  `drawMoodEmoji`), not a bar. The 0-100 value is kept internally; only the
+  glyph changes (😡 ≤20, 😟 ≤40, 😐 ≤60, 🙂 ≤80, 😄 else). The emoji is shown
+  only when mood ≤ 30, within 3s of a discrete mood change (`moodFlashTimer`,
+  driven by `updateMoodFlash`), the player is in charm range (<30px), or danger
+  is active — in danger the angry face is pinned and `drawDangerBorder` adds a
+  pulsing red outline.
+
+### Entrance queue (queue mood)
+- Each queued guest carries its own `queueMood` (spawns random `QUEUE_MOOD_MIN..MAX`
+  = 50–80) and `waitTime`, independent of any table.
+- `updateQueue` (playing only): after a `QUEUE_GRACE` (15s) grace period, queue
+  mood falls `QUEUE_DECAY`/s (0.5); at/below `QUEUE_LEAVE` (20) the guest gives up
+  and is spliced from the queue (no penalty). Grabbing a guest removes them from
+  `queue`, so their mood freezes.
+- On seating, the table's starting `mood` is set to the guest's `queueMood` (not a
+  flat 100); all normal table-mood mechanics take over from there.
+- Each queued guest shows its `moodEmoji(queueMood)` face above it (always visible)
+  for triage.
 
 ### Guest timers & extends
 - `guestTimer`: patience before leaving with no hostess, or session length once served.
-- Extend (playing only): chance = `min(EXTEND_CAP, base × RANK_MULT[charm])`,
-  base `EXTEND_BASE` (right hostess) / `EXTEND_WRONG` (wrong) → +300¥, new timer.
+- Extend (playing only): chance = `min(EXTEND_CAP, base × moodMult × RANK_MULT[charm])`,
+  base `EXTEND_BASE` (right hostess) / `EXTEND_WRONG` (wrong); `moodMult` by tier
+  (mood ≤20 → 0 = auto-leave, ≤50 → 0.5, ≤80 → 1.0, else 1.3), capped at 80% →
+  +300¥, new timer.
 - Session end → `billReady = true`; hold E 2s to collect the bill
   (`500 × elegance × mood/100`), leaving the table `dirty`. Hold E 4s to clean.
 
