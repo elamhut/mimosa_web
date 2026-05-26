@@ -98,21 +98,21 @@
     }
     #day-summary button:hover { background: #444; }
 
-    #charm-popup {
+    #convo-popup {
       display: none; position: absolute;
       background: #1e1e1e; border: 1px solid #555;
       padding: 6px 8px; font-family: monospace;
       z-index: 10; border-radius: 4px;
       box-shadow: 0 4px 16px rgba(0,0,0,0.75);
-      transform: translateX(-50%);
+      transform: translateX(-50%); white-space: nowrap;
     }
-    #charm-popup button {
+    #convo-popup button {
       display: block; width: 100%; margin: 3px 0;
-      padding: 5px 12px; border: none; border-radius: 3px;
-      font: 12px monospace; cursor: pointer; text-align: left;
+      padding: 5px 14px; border: none; border-radius: 3px;
+      font: 13px monospace; cursor: pointer; text-align: left;
       background: #333; color: #eee;
     }
-    #charm-popup button:hover { background: #444; }
+    #convo-popup button:hover { background: #444; }
 
     #stage-prompt {
       display: none; position: absolute;
@@ -203,6 +203,16 @@
     }
     #shop-tabs .shop-tab:hover { background: #333; }
     #shop-tabs .shop-tab.active { background: #4a6a3a; color: #fff; border-color: #6a8a5a; }
+    #shop-reroll {
+      display: block; width: 100%; margin: 0 0 10px;
+      padding: 9px 12px; font: bold 12px monospace;
+      background: #3a566a; color: #fff;
+      border: 1px solid #5a82a0; border-radius: 3px; cursor: pointer;
+    }
+    #shop-reroll:hover:not(:disabled) { background: #486a82; }
+    #shop-reroll:disabled {
+      background: #2a2a2a; color: #666; border-color: #444; cursor: not-allowed;
+    }
     #shop-roster {
       font: 12px monospace; color: #bbb; margin: 0 0 14px; text-align: right;
     }
@@ -275,7 +285,7 @@
     <button id="modal-cancel" onclick="closeModal()">Cancel</button>
   </div>
 
-  <div id="charm-popup"></div>
+  <div id="convo-popup"></div>
   <div id="stage-prompt"></div>
   <div id="panel"></div>
   <div id="money">$1000</div>
@@ -335,10 +345,54 @@
   const SPAWN_INTERVAL  = 20;
   const PREP_DURATION   = 4.5;
   const BILL_DURATION   = 2;
-  const CLEAN_DURATION  = 4;
+  const CLEAN_DURATION  = 4;   // hold-E to clean a DIRTY (vacated) table
+  const CLEAN_EVENT_DURATION = 3;   // hold-E to resolve a mid-session 'cleaning' event
   const SESSION_LENGTH  = 300; // 5 minutes
   const GUEST_COLORS   = ['#e05a5a', '#5aa0e0', '#e0a05a', '#a05ae0', '#5ae0a0'];
-  const CHARM_TOPICS   = ['Joke', 'Business', 'Life', 'Compliment'];
+
+  // ── Table events ───────────────────────────────────────────────────────────
+  // An occupied, hostess-attended table periodically raises an event the player
+  // resolves: drink_refill / ashtray / menu / cleaning are physical chores; stuck /
+  // bored / opportunity are conversation events (topic-pick popup). Unresolved
+  // events time out for a mood + stamina penalty.
+  const EVENT_TYPES    = ['drink_refill', 'ashtray', 'menu', 'cleaning', 'stuck', 'bored', 'opportunity'];
+  const EVENT_DURATION = { drink_refill: 30, ashtray: 25, menu: 30, cleaning: 25, stuck: 20, bored: 15, opportunity: 20 };
+  const EVENT_EMOJI    = { drink_refill: '🥂', ashtray: '🚬', menu: '📋', cleaning: '🧹', stuck: '😰', bored: '🥱', opportunity: '🤩' };
+  const EVENT_COOLDOWN_MIN = 25, EVENT_COOLDOWN_MAX = 40;  // s between events
+  const EVENT_EXPIRE_MOOD  = 15;  // mood lost when an event times out unresolved
+  const EVENT_EXPIRE_STAM  = 5;   // hostess stamina lost on the same expiry
+  const rollEventCooldown = () =>
+    EVENT_COOLDOWN_MIN + Math.random() * (EVENT_COOLDOWN_MAX - EVENT_COOLDOWN_MIN);
+
+  // ── Conversation events ────────────────────────────────────────────────────
+  // Each guest prefers one topic (stored in table.prefTopic as a topic id). A
+  // conversation event opens a popup to pick a topic; the outcome depends on
+  // hitting the preferred topic and/or the mood-state's affinity.
+  const TOPICS = [
+    { id: 'humor',   emoji: '😂', label: 'Humor' },
+    { id: 'work',    emoji: '💼', label: 'Work' },
+    { id: 'sports',  emoji: '⚽', label: 'Sports' },
+    { id: 'life',    emoji: '💭', label: 'Life' },
+    { id: 'romance', emoji: '❤️', label: 'Romance' },
+  ];
+  const topicEmoji = id => { const t = TOPICS.find(x => x.id === id); return t ? t.emoji : ''; };
+  const CONVO_EVENTS = ['stuck', 'bored', 'opportunity'];
+  // Client emotional state by mood band, and the topic categories each state
+  // responds well to (affinity). States/affinity drive the conversation outcome.
+  const STATE_EMOJI = { angry: '😡', sad: '😢', bored: '😑', content: '😊', euphoric: '🤩' };
+  const STATE_AFFINITY = {
+    angry:    ['romance'],
+    sad:      ['life', 'romance'],
+    bored:    ['humor', 'sports'],
+    content:  ['work', 'life'],
+    euphoric: ['humor', 'romance'],
+  };
+  const moodState = mood =>
+    mood <= 20 ? 'angry' : mood <= 40 ? 'sad' : mood <= 60 ? 'bored'
+    : mood <= 80 ? 'content' : 'euphoric';
+  // Hostess hint accuracy when she is NOT the guest's preferred hostess, by Charm
+  // rank (the preferred hostess always hints the correct topic).
+  const HINT_ACCURACY = { F: 0.30, D: 0.30, C: 0.50, B: 0.65, A: 0.65, S: 0.85, SS: 0.85, SSS: 0.85 };
 
   // Entrance queue — guests grow impatient and eventually give up and leave.
   const QUEUE_MOOD_MIN = 50;   // queue mood spawns random in [MIN, MAX]
@@ -354,14 +408,21 @@
     'A':1.25, 'S':1.4, 'SS':1.6, 'SSS':1.85,
   };
   const STAMINA_MAX    = 100;
-  const STAMINA_REGEN  = 0.5;   // +5 per 10 s while idle in staff area
-  const STAMINA_DRAIN  = 10;    // base drain when a served session ends
+  const STAMINA_REGEN  = 0.3;   // +3 per 10 s while idle in staff area
+  const STAMINA_DRAIN  = 10;    // flat drain when a served session ends
+  const STAMINA_DRAIN_ATTEND  = 0.25; // continuous drain per second while serving a table
+  const STAMINA_DRAIN_PERFORM = 1.0;  // continuous drain per second while performing a show
   const STAMINA_LOCK   = 20;    // below this a hostess cannot be assigned
+  // Endurance scales ALL stamina drain (continuous + flat); higher rank → less
+  // drain. This is a dedicated table — distinct from RANK_MULT used elsewhere.
+  const ENDURANCE_DRAIN = {
+    'F':2.5, 'D':2.0, 'C':1.5, 'B':1.25,
+    'A':1.0, 'S':0.75, 'SS':0.5, 'SSS':0.3,
+  };
+  const PREF_ARRIVE_BOOST = 20; // mood added when the preferred hostess reaches the table
   const EXTEND_BASE    = 0.5;   // base session-extension chance (right hostess)
   const EXTEND_WRONG   = 0.1;   // base extension chance (wrong hostess)
   const EXTEND_CAP     = 0.8;   // Charm-scaled extension cap
-  const DRINK_BASE     = 0.5;   // base drink-order chance
-  const DRINK_CAP      = 0.75;  // Allure-scaled drink-order cap
   const PANEL_REFRESH  = 0.5;   // s between live HUD-panel rebuilds
 
   function randomRank(pool = STAT_RANKS) {
@@ -379,11 +440,12 @@
     const stats = { charm: randomRank(pool), elegance: randomRank(pool),
                     endurance: randomRank(pool), allure: randomRank(pool) };
     const statSum   = statSumOf(stats);
-    const hireCost   = roundTo(300 * statSum, 50);
+    const avgMult    = statSum / 4;     // average of the four rank multipliers
+    const hireCost   = Math.max(200, roundTo(300 * Math.pow(avgMult, 3), 50));
     const commission = roundTo(hireCost * 0.12, 10);
     return {
       name, color, x, y, homeX: x, homeY: y,
-      status: 'idle', target: null, hint: null, hintTimer: 0, hintRollTimer: 0,
+      status: 'idle', target: null,
       stamina: STAMINA_MAX,
       stats, statSum, hireCost, commission,
     };
@@ -394,7 +456,9 @@
   const CANDIDATE_NAMES  = ['Hana','Mika','Sora','Rin','Aoi','Emi','Yui','Nao',
                             'Kira','Mei','Saki','Rei','Hina','Aki','Mio','Yua'];
   const CANDIDATE_COLORS = ['#ffcb8e','#b5d8ff','#c8b5ff','#9effc0','#e0c060','#ff9eb5'];
+  const REROLL_BASE = 50;        // reroll cost on day start; +50 per reroll
   let shopCandidates = [];
+  let rerollCost = REROLL_BASE;
 
   function refreshShopCandidates() {
     const taken = new Set(hostesses.map(h => h.name));
@@ -403,7 +467,10 @@
     for (let i = 0; i < 4 && names.length; i++) {
       const name  = names.splice(Math.floor(Math.random() * names.length), 1)[0];
       const color = CANDIDATE_COLORS[Math.floor(Math.random() * CANDIDATE_COLORS.length)];
-      shopCandidates.push(makeHostess(name, color, 688, 416));
+      // Day 1 always offers one affordable starter: an F–D pool floors hireCost
+      // at the $200 minimum (avgMult ≤ 0.7 → well under the floor).
+      const pool = (dayNumber === 1 && i === 0) ? ['F', 'D'] : STAT_RANKS;
+      shopCandidates.push(makeHostess(name, color, 688, 416, pool));
     }
   }
 
@@ -415,11 +482,11 @@
              y: z.y + z.h * (rowIx + 0.5) / 2 };
   }
 
-  // Stamina drain, lessened by Endurance (higher rank → less drain).
+  // Stamina drain, scaled by Endurance (higher rank → less drain). Used for both
+  // continuous per-frame drain and the flat end-of-session/end-of-show drains.
   function drainStamina(h, amount = STAMINA_DRAIN) {
     if (!h) return;
-    const factor = 2 - RANK_MULT[h.stats.endurance];
-    h.stamina = Math.max(0, h.stamina - amount * factor);
+    h.stamina = Math.max(0, h.stamina - amount * ENDURANCE_DRAIN[h.stats.endurance]);
   }
 
   // ── Grid & placement ─────────────────────────────────────────────────────
@@ -435,7 +502,7 @@
 
   const FURNITURE_TYPES = {
     table: { label: 'Table 2x2', gridW: 2, gridH: 2, color: '#4a3828' },
-    bar:   { label: 'Bar 2x4',   gridW: 2, gridH: 4, color: '#6b3a2a' },
+    bar:   { label: 'Bar 2x5',   gridW: 2, gridH: 5, color: '#6b3a2a' },
     stage: { label: 'Stage 3x3', gridW: 3, gridH: 3, color: '#7a4fb0' },
     sofa:  { label: 'Sofa 1x1',  gridW: 1, gridH: 1, color: '#c2683f' },
   };
@@ -465,7 +532,7 @@
   // right and bottom walls; entrance is a 3-wide doorway in the top wall.
   const zones = [
     { x: 19 * CELL, y: 11 * CELL, w: 5 * CELL, h: 4 * CELL, fill: 'rgba(80,160,80,0.18)',  border: '#4a8a4a', label: 'STAFF',    fixed: true },
-    { x: 11 * CELL, y: 0,         w: 3 * CELL, h: 2 * CELL, fill: 'rgba(200,220,80,0.40)', border: '#aacc44', label: 'ENTRANCE', fixed: true },
+    { x: 11 * CELL, y: 0,         w: 3 * CELL, h: 3 * CELL, fill: 'rgba(200,220,80,0.40)', border: '#aacc44', label: 'ENTRANCE', fixed: true },
   ];
 
   // Day 1 starts with a single hostess; her stats are capped to the B–A band.
@@ -483,13 +550,20 @@
   let modalTable  = null;
   let earnings    = 0;
 
-  let charmPopupTable = null;
   let modalStage      = null;   // stage whose hostess-picker modal is open
   let stagePromptStage = null;  // stage whose action prompt is open
-  let drinkOrderTable = null, drinkOrderTimer = 30 + Math.random() * 30;
+  let convoTable      = null;   // table whose conversation popup is open
   let prepProgress  = 0,    prepLocked     = false, hasTray = false;
+  // Player carry items. A tray (drink) is independent of a menu / dirty ashtray,
+  // so the player may hold a tray plus one of the others at once. These drive the
+  // physical fetch-event chores; see getContext() and the bar zones.
+  let hasMenu      = false;  // carrying a menu (for a 'menu' event)
+  let hasAshtray   = false;  // carrying an ashtray (for an 'ashtray' event, two-leg fetch)
+  let ashtrayClean = false;  // the carried ashtray has been emptied at the trash zone
+  let ashtrayTable = null;   // table the ashtray must return to (the event's table)
   let billTable     = null,  billProgress   = 0;
-  let cleanTable    = null,  cleanProgress  = 0;
+  let cleanTable    = null,  cleanProgress  = 0;   // dirty-table clean (post-departure)
+  let cleaningTable = null,  cleaningProgress = 0; // mid-session 'cleaning' event hold
 
   let gamePhase    = 'playing'; // 'playing' | 'ending' | 'done'
   let sessionTimer = SESSION_LENGTH;
@@ -504,7 +578,7 @@
   let dragState = null;         // active drag-and-drop placement, see startDrag()
 
   // Persistent economy. Money carries across days; earnings is the night's tally.
-  let money    = 1000;
+  let money    = 1300;
   let shopOpen = false;
   let shopTab  = 'furniture';   // 'furniture' | 'hire'
   let mgmtOpen = false;         // Hostess Management modal (PRE_OPEN only)
@@ -569,8 +643,11 @@
       Object.assign(o, {
         occupied: false, mood: 100, abandoned: false, billReady: false, dirty: false,
         guestTimer: null, extendFlash: 0, prefHostess: null, prefTopic: null,
-        dangerTimer: null, charmCooldown: 0, charmFlashTimer: 0, charmFlashCorrect: false,
+        dangerTimer: null,
         moodFlashTimer: 0, prevMood: 100, swingTimer: 0,
+        swingArrowTimer: 0, swingArrowDir: 0, prevServed: false,
+        event: null, eventCooldown: rollEventCooldown(),
+        eventFlashTimer: 0, eventFlashColor: '#60ff80', eventFlashSymbol: '✓',
       });
     } else if (type === 'stage') {
       Object.assign(o, {
@@ -740,6 +817,13 @@
     const container = document.getElementById('shop-items');
     container.innerHTML = '';
 
+    const reroll = document.createElement('button');
+    reroll.id = 'shop-reroll';
+    reroll.textContent = `Reroll Candidates — $${rerollCost}`;
+    reroll.disabled = money < rerollCost;
+    reroll.onclick = rerollCandidates;
+    container.appendChild(reroll);
+
     const header = document.createElement('div');
     header.id = 'shop-roster';
     header.textContent = `Roster: ${hostesses.length}/${ROSTER_MAX}`;
@@ -786,6 +870,17 @@
     if (type === 'bar' && getOwnedCount('bar') >= BAR_LIMIT) return;
     money -= item.cost;
     addToInventory(type, 1);
+    updateMoneyDisplay();
+    renderShop();
+  }
+
+  // Wipe all current (un-hired) candidates for a fresh fully-random set; each
+  // reroll costs $50 more than the last until the day resets it.
+  function rerollCandidates() {
+    if (money < rerollCost) return;
+    money -= rerollCost;
+    rerollCost += 50;
+    refreshShopCandidates();
     updateMoneyDisplay();
     renderShop();
   }
@@ -1000,7 +1095,7 @@
 
   function openModal(table) {
     modalTable = table;
-    buildHostessPicker(STAMINA_LOCK, h => assignHostess(h, table));
+    buildHostessPicker(0, h => assignHostess(h, table));   // tables: assignable at any stamina
   }
 
   function openStageModal(stage) {
@@ -1015,54 +1110,7 @@
     document.getElementById('modal').style.display = 'none';
   }
 
-  const CHARM_OPTIONS = [
-    { label: 'Tell a Joke',       topic: 'Joke' },
-    { label: 'Talk Business',     topic: 'Business' },
-    { label: 'Talk about Life',   topic: 'Life' },
-    { label: 'Compliment Client', topic: 'Compliment' },
-  ];
-
-  function openCharmPopup(table) {
-    charmPopupTable = table;
-    const popup = document.getElementById('charm-popup');
-    popup.innerHTML = '';
-    CHARM_OPTIONS.forEach(({ label, topic }) => {
-      const btn = document.createElement('button');
-      btn.textContent = label;
-      btn.onclick = () => resolveCharm(topic);
-      popup.appendChild(btn);
-    });
-    popup.style.left = (table.x + table.w / 2) + 'px';
-    popup.style.top  = Math.max(46, table.y - 115) + 'px';
-    popup.style.display = 'block';
-  }
-
-  function closeCharmPopup() {
-    charmPopupTable = null;
-    document.getElementById('charm-popup').style.display = 'none';
-  }
-
-  function resolveCharm(topic) {
-    const table = charmPopupTable;
-    closeCharmPopup();
-    if (!table) return;
-    const correct = topic === table.prefTopic;
-    if (correct) {
-      table.mood = Math.min(100, table.mood + 25);
-      earnings += 80; updateEarnings();
-      table.charmFlashCorrect = true;
-    } else {
-      table.mood = Math.min(100, table.mood + 5);
-      table.charmFlashCorrect = false;
-    }
-    table.charmFlashTimer = 2;
-    table.charmCooldown = 20;
-    // If charm pushed mood above 20, clear danger
-    if (table.dangerTimer !== null && table.mood > 20) table.dangerTimer = null;
-  }
-
   function assignHostess(hostess, table) {
-    if (hostess.stamina < STAMINA_LOCK) return;   // too tired to work
     hostess.status = 'walking';
     hostess.target = table;
     table.moodFlashTimer = 3;   // surface the mood emoji on assignment
@@ -1134,11 +1182,12 @@
     for (const o of obstacles) {
       if (o.type !== 'stage') continue;
       if (o.stageState === 'PERFORMING') {
+        if (o.hostess) drainStamina(o.hostess, STAMINA_DRAIN_PERFORM * dt);  // continuous show fatigue
         o.performTimer -= dt;
         if (o.performTimer <= 0) {
           o.performTimer = 0;
           const perf = o.hostess;
-          if (perf) drainStamina(perf, STAGE_DRAIN);  // a full show is tiring
+          if (perf) drainStamina(perf, STAGE_DRAIN);  // flat end-of-show drain on top
           // Sofa clients linked to this stage pay and leave automatically.
           const eleg = perf ? RANK_MULT[perf.stats.elegance] : 1;
           let paid = false;
@@ -1169,12 +1218,12 @@
     }
 
     // Passive crowd boost: every performing stage lifts each seated client's
-    // mood by +5 per 10 s; multiple shows stack.
+    // mood by +5 per 10 s; multiple shows stack. Tables that have asked for the
+    // check (billReady) are frozen and excluded.
     if (performing > 0) {
       const gain = STAGE_MOOD * performing * dt;
       for (const o of obstacles) {
-        if (o.type === 'table' && !o.dirty && !o.abandoned &&
-            (o.occupied || o.billReady)) {
+        if (o.type === 'table' && !o.dirty && !o.abandoned && o.occupied && !o.billReady) {
           o.mood = Math.min(100, o.mood + gain);
         }
       }
@@ -1253,6 +1302,7 @@
     }
     hostesses.length = 0; hostesses.push(...kept);
     updateMoneyDisplay();
+    rerollCost = REROLL_BASE;        // reroll price resets each day
     refreshShopCandidates();
     showDayNotices(notices);
 
@@ -1264,24 +1314,23 @@
     hostesses.forEach(h => {
       h.x = h.homeX; h.y = h.homeY; h.status = 'idle'; h.target = null;
       h.stageTarget = null;
-      h.hint = null; h.hintTimer = 0; h.hintRollTimer = 0;
       h.stamina = STAMINA_MAX;
     });
     player.x = 200; player.y = 300;
     queue = []; escorting = null;
     spawnTimer = SPAWN_INTERVAL; colorIdx = 0;
     earnings = 0;
-    charmPopupTable = null;
-    drinkOrderTable = null; drinkOrderTimer = 30 + Math.random() * 30;
     prepProgress = 0;   prepLocked     = false; hasTray = false;
+    hasMenu = false;    hasAshtray = false;     ashtrayTable = null; ashtrayClean = false;
     billTable = null;   billProgress   = 0;
     cleanTable = null;  cleanProgress  = 0;
+    cleaningTable = null; cleaningProgress = 0;
     modalTable = null; modalStage = null;
     gamePhase = 'playing'; sessionTimer = SESSION_LENGTH; lastTimerSec = -1;
     dayPhase  = 'PRE_OPEN'; editMode = false;
     document.getElementById('end-overlay').style.display = 'none';
     document.getElementById('modal').style.display = 'none';
-    closeCharmPopup();
+    closeConvoPopup();
     closeStagePrompt();
     closeShop();
     closeMgmt();
@@ -1300,7 +1349,7 @@
       money += 100; updateMoneyDisplay();   // cheat: free cash before opening
     }
     if (e.key === 'Escape' && (modalTable || modalStage)) closeModal();
-    if (e.key === 'Escape' && charmPopupTable) closeCharmPopup();
+    if (e.key === 'Escape' && convoTable) closeConvoPopup();
     if (e.key === 'Escape' && stagePromptStage) closeStagePrompt();
     if (e.key === 'Escape' && shopOpen) closeShop();
     if (e.key === 'Escape' && mgmtOpen) closeMgmt();
@@ -1383,13 +1432,35 @@
     return Math.hypot(px - cx, py - cy);
   }
 
+  // In-place Fisher–Yates shuffle (returns the same array).
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  // Which of the bar's three vertical zones the player is adjacent to, by
+  // vertical position (clamped, so approaching from above/below snaps to the
+  // nearest end). Top cell = menu, middle 3 cells = drink, bottom cell = trash.
+  function barZoneAt(py, bar) {
+    const rel = Math.max(0, Math.min(bar.h - 1, py - bar.y));
+    if (rel < CELL)     return 'menu';
+    if (rel < CELL * 4) return 'drink';
+    return 'trash';
+  }
+
   const NONE = Object.freeze({ nearEntrance: false, seatTarget: null, assignTarget: null,
-                                charmTarget: null, nearBar: false, deliverTarget: null,
+                                nearBar: false, deliverTarget: null,
                                 billTarget: null, cleanTarget: null, stageTarget: null,
-                                sofaSeatTarget: null, sofaDeliver: null });
+                                sofaSeatTarget: null, sofaDeliver: null,
+                                barZone: null, barMenuReady: false, barTrashReady: false,
+                                menuDeliver: null, ashtrayPickup: null, ashtrayDeliver: null,
+                                cleaningTarget: null, convoTarget: null });
 
   function getContext() {
-    if (modalTable || modalStage || charmPopupTable || stagePromptStage ||
+    if (modalTable || modalStage || stagePromptStage || convoTable ||
         gamePhase === 'done' || dayPhase !== 'OPEN') return NONE;
 
     const ez  = zones[1];
@@ -1414,29 +1485,69 @@
       }
     }
 
-    let assignTarget = null, charmTarget = null;
+    let assignTarget = null;
     if (!escorting) {
       for (const o of obstacles) {
         if (o.type === 'table' && o.occupied && !o.abandoned && !o.billReady &&
             distToRect(player.x, player.y, o.x, o.y, o.w, o.h) < 30) {
           if (gamePhase === 'playing' && !hostesses.some(h => h.target === o)) assignTarget = o;
-          if (hostesses.some(h => h.target === o && h.status === 'serving') && o.charmCooldown === 0)
-            charmTarget = o;
           break;
         }
       }
     }
 
-    const sofaOrder = obstacles.some(o => o.type === 'sofa' && o.drinkPending);
-    const nearBar = !!bar && !hasTray && !prepLocked && (!!drinkOrderTable || sofaOrder) &&
-      !escorting && gamePhase !== 'done' &&
-      distToRect(player.x, player.y, bar.x, bar.y, bar.w, bar.h) < 30;
+    const sofaOrder   = obstacles.some(o => o.type === 'sofa' && o.drinkPending);
+    const menuEvent   = obstacles.some(o => o.type === 'table' && o.event && o.event.type === 'menu');
+    const refillEvent = obstacles.some(o => o.type === 'table' && o.event && o.event.type === 'drink_refill');
+    // The bar is split into three vertical zones; only the zone the player is
+    // adjacent to responds, and only when its action is currently available.
+    // `nearBar` keeps its old meaning — drink prep is available — so the prep
+    // hold-E mechanic stays untouched; it just now requires the drink zone.
+    let barZone = null, nearBar = false, barMenuReady = false, barTrashReady = false;
+    if (bar && !escorting && gamePhase !== 'done' &&
+        distToRect(player.x, player.y, bar.x, bar.y, bar.w, bar.h) < 30) {
+      barZone = barZoneAt(player.y, bar);
+      if (barZone === 'menu') {
+        // Pick up when a table needs a menu (and the one "other item" slot is
+        // free), or drop a carried menu back at any time so it can't get stuck.
+        barMenuReady = hasMenu || (menuEvent && !hasAshtray);
+      } else if (barZone === 'drink') {
+        nearBar = !hasTray && !prepLocked && (sofaOrder || refillEvent);
+      } else { // 'trash'
+        barTrashReady = hasAshtray && !ashtrayClean;   // empty a dirty ashtray
+      }
+    }
 
+    // A carried tray serves a drink_refill event.
     let deliverTarget = null;
-    if (hasTray && drinkOrderTable && !escorting &&
-        distToRect(player.x, player.y, drinkOrderTable.x, drinkOrderTable.y,
-                   drinkOrderTable.w, drinkOrderTable.h) < 30) {
-      deliverTarget = drinkOrderTable;
+    if (hasTray && !escorting) {
+      for (const o of obstacles) {
+        if (o.type === 'table' && o.event && o.event.type === 'drink_refill' &&
+            distToRect(player.x, player.y, o.x, o.y, o.w, o.h) < 30) {
+          deliverTarget = o; break;
+        }
+      }
+    }
+
+    // Carried menu → a table awaiting one; the ashtray fetch is a round trip —
+    // pick up the dirty ashtray here, then (after emptying it at the trash zone)
+    // return the clean one to this same table. Also a hold-E 'cleaning' chore and
+    // conversation events.
+    let menuDeliver = null, ashtrayPickup = null, ashtrayDeliver = null,
+        cleaningTarget = null, convoTarget = null;
+    if (!escorting) {
+      for (const o of obstacles) {
+        if (o.type !== 'table' || !o.event) continue;
+        if (distToRect(player.x, player.y, o.x, o.y, o.w, o.h) >= 30) continue;
+        if (hasMenu && o.event.type === 'menu') { menuDeliver = o; }
+        if (o.event.type === 'ashtray') {
+          if (!hasAshtray && !hasMenu) ashtrayPickup = o;            // leg 1: pick up dirty
+          else if (hasAshtray && ashtrayClean && o === ashtrayTable) // leg 3: return clean
+            ashtrayDeliver = o;
+        }
+        if (o.event.type === 'cleaning') { cleaningTarget = o; }
+        if (CONVO_EVENTS.includes(o.event.type)) { convoTarget = o; }
+      }
     }
 
     let sofaDeliver = null;
@@ -1478,24 +1589,55 @@
       }
     }
 
-    return { nearEntrance, seatTarget, assignTarget, charmTarget,
+    return { nearEntrance, seatTarget, assignTarget,
              nearBar, deliverTarget, billTarget, cleanTarget, stageTarget,
-             sofaSeatTarget, sofaDeliver };
+             sofaSeatTarget, sofaDeliver, barZone, barMenuReady, barTrashReady,
+             menuDeliver, ashtrayPickup, ashtrayDeliver, cleaningTarget, convoTarget };
   }
 
   // ── Instant E actions ─────────────────────────────────────────────────────
   function handleE() {
-    if (modalTable || modalStage || charmPopupTable || stagePromptStage ||
+    if (modalTable || modalStage || stagePromptStage || convoTable ||
         shopOpen || prepLocked || gamePhase === 'done') return;
 
-    const { nearEntrance, seatTarget, assignTarget, charmTarget,
-            deliverTarget, stageTarget, sofaSeatTarget, sofaDeliver } = getContext();
+    const { nearEntrance, seatTarget, assignTarget,
+            deliverTarget, stageTarget, sofaSeatTarget, sofaDeliver,
+            barMenuReady, barTrashReady, menuDeliver, ashtrayPickup, ashtrayDeliver,
+            convoTarget } = getContext();
 
+    if (barMenuReady) {
+      // Menu zone: pick up a menu for a waiting table, or drop a carried one.
+      hasMenu = !hasMenu;
+      return;
+    }
+    if (barTrashReady) {
+      // Trash zone (leg 2): empty the dirty ashtray. Still carried, now clean;
+      // the event isn't resolved until it's returned to its table.
+      ashtrayClean = true;
+      return;
+    }
+    if (menuDeliver) {
+      // Hand the menu to the table that requested it.
+      clearTableEvent(menuDeliver); rewardTable(menuDeliver, 80);
+      hasMenu = false;
+      return;
+    }
+    if (ashtrayDeliver) {
+      // Leg 3: return the clean ashtray to its table → resolves the event.
+      clearTableEvent(ashtrayDeliver); rewardTable(ashtrayDeliver, 80);
+      hasAshtray = false; ashtrayClean = false; ashtrayTable = null;
+      return;
+    }
+    if (ashtrayPickup) {
+      // Leg 1: take the dirty ashtray off the table. The event stays active
+      // (its 🚬 signal remains) until the clean ashtray is returned.
+      hasAshtray = true; ashtrayClean = false; ashtrayTable = ashtrayPickup;
+      return;
+    }
     if (deliverTarget) {
-      deliverTarget.mood = Math.min(100, deliverTarget.mood + 30);
-      earnings += 200; updateEarnings();
-      hasTray = false; drinkOrderTable = null;
-      drinkOrderTimer = 30 + Math.random() * 30;
+      // A tray satisfies a drink_refill event.
+      clearTableEvent(deliverTarget); rewardTable(deliverTarget, 150);
+      hasTray = false;
       return;
     }
     if (sofaDeliver) {
@@ -1506,6 +1648,11 @@
       hasTray = false;
       return;
     }
+    if (convoTarget) {
+      // Conversation event: open the topic-pick popup.
+      openConvoPopup(convoTarget);
+      return;
+    }
     if (nearEntrance) {
       const guest = queue.shift();
       guest.x = player.x; guest.y = player.y;
@@ -1514,6 +1661,7 @@
       seatTarget.occupied = true; seatTarget.mood = escorting.queueMood; seatTarget.abandoned = false;
       seatTarget.prefHostess = escorting.prefHostess;
       seatTarget.prefTopic   = escorting.prefTopic;
+      seatTarget.event = null; seatTarget.eventCooldown = rollEventCooldown();
       seatTarget.guestTimer = 25 + Math.random() * 15; // patience timer: leave if no hostess assigned
       escorting = null;
     } else if (sofaSeatTarget) {
@@ -1527,8 +1675,6 @@
     } else if (escorting) {
       queue.unshift(escorting);
       escorting = null;
-    } else if (charmTarget) {
-      openCharmPopup(charmTarget);
     } else if (assignTarget) {
       openModal(assignTarget);
     } else if (stageTarget) {
@@ -1543,7 +1689,7 @@
     const roster = hostesses.length ? hostesses : [{ name: null }];
     queue.push({ color: GUEST_COLORS[colorIdx % GUEST_COLORS.length],
                  prefHostess: roster[Math.floor(Math.random() * roster.length)].name,
-                 prefTopic:   CHARM_TOPICS[Math.floor(Math.random() * CHARM_TOPICS.length)],
+                 prefTopic:   TOPICS[Math.floor(Math.random() * TOPICS.length)].id,
                  queueMood:   QUEUE_MOOD_MIN + Math.random() * (QUEUE_MOOD_MAX - QUEUE_MOOD_MIN),
                  waitTime:    0 });
     colorIdx++;
@@ -1588,11 +1734,13 @@
     gamePhase = 'ending';
     queue = []; escorting = null;
     closeModal();
-    closeCharmPopup();
+    closeConvoPopup();
     closeStagePrompt();
 
     for (const o of obstacles) {
       if (o.type !== 'table') continue;
+      dropAshtrayIfFor(o);
+      o.event = null;   // events only run during 'playing'; clear any in flight
       if (o.abandoned) {
         o.abandoned = false; o.occupied = false;
         o.dirty = true; o.guestTimer = null;
@@ -1627,9 +1775,9 @@
         if (!serving) {
           // No hostess — guests lost patience and left without paying
           const walking = hostesses.find(h => h.target === o);
-          if (walking) { walking.status = 'returning'; walking.target = null; walking.hint = null; refreshPanel(); }
+          if (walking) { walking.status = 'returning'; walking.target = null; refreshPanel(); }
           o.occupied = false; o.mood = 100;
-          o.prefHostess = null; o.prefTopic = null; o.dangerTimer = null;
+          o.prefHostess = null; o.dangerTimer = null;
           checkAllCleared();
         } else {
           // Base extension chance is scaled by the current mood tier, then by
@@ -1641,12 +1789,7 @@
             // Hostess present — session ends, guests leave → bill ready
             drainStamina(serving);
             o.billReady = true;
-            o.prefHostess = null; o.prefTopic = null; o.dangerTimer = null;
-            if (drinkOrderTable === o) {
-              drinkOrderTable = null; hasTray = false;
-              prepLocked = false; prepProgress = 0;
-              drinkOrderTimer = 30 + Math.random() * 30;
-            }
+            o.prefHostess = null; o.dangerTimer = null;
             checkAllCleared();
           } else {
             // Hostess present — guests extend stay (playing phase only)
@@ -1663,9 +1806,11 @@
     for (const o of obstacles) {
       if (o.type !== 'table') continue;
       if ((!o.occupied && !o.billReady) || o.dirty) continue;
+      if (convoTable === o) continue;   // mood frozen while its convo popup is open
 
-      // Mood decay halts once danger starts — 15 s window is the final chance
-      if (o.dangerTimer === null) {
+      // Mood is frozen once the check is requested (billReady) and during the
+      // danger window (the 15 s final-chance period); otherwise it decays.
+      if (o.dangerTimer === null && !o.billReady) {
         const serving = hostesses.find(h => h.target === o && h.status === 'serving');
         const hasHostess = hostesses.some(h => h.target === o);
         let rate = hasHostess ? 0.7 : 1.0;
@@ -1673,7 +1818,7 @@
         o.mood = Math.max(0, o.mood - rate * dt);
       }
 
-      // Charm that pushed mood above 20 clears danger
+      // A mood recovery above 20 clears the danger window
       if (o.dangerTimer !== null && o.mood > 20) o.dangerTimer = null;
 
       // Enter danger when mood reaches ≤20 on an active (non-bill, non-abandoned) table
@@ -1687,14 +1832,9 @@
         o.dangerTimer -= dt;
         if (o.dangerTimer <= 0) {
           // Guest storms out angry — no bill, table dirty
-          o.dangerTimer = null; o.prefHostess = null; o.prefTopic = null; o.guestTimer = null;
-          if (drinkOrderTable === o) {
-            drinkOrderTable = null; hasTray = false;
-            prepLocked = false; prepProgress = 0;
-            drinkOrderTimer = 30 + Math.random() * 30;
-          }
+          o.dangerTimer = null; o.prefHostess = null; o.guestTimer = null;
           const hh = hostesses.find(h => h.target === o);
-          if (hh) { drainStamina(hh); hh.status = 'returning'; hh.target = null; hh.hint = null; refreshPanel(); }
+          if (hh) { drainStamina(hh); hh.status = 'returning'; hh.target = null; refreshPanel(); }
           o.occupied = false; o.dirty = true;
           checkAllCleared();
           continue;
@@ -1705,12 +1845,7 @@
       if (o.mood === 0 && !o.abandoned && !o.billReady) {
         const hh = hostesses.find(h => h.target === o);
         if (hh) drainStamina(hh);
-        o.guestTimer = null; o.prefHostess = null; o.prefTopic = null;
-        if (drinkOrderTable === o) {
-          drinkOrderTable = null; hasTray = false;
-          prepLocked = false; prepProgress = 0;
-          drinkOrderTimer = 30 + Math.random() * 30;
-        }
+        o.guestTimer = null; o.prefHostess = null;
         if (gamePhase === 'playing') {
           o.abandoned = true;
         } else if (gamePhase === 'ending') {
@@ -1721,22 +1856,186 @@
     }
   }
 
-  function updateCharmCooldowns(dt) {
+  // Roll a fresh event of a random type onto a table.
+  function fireEvent(o) {
+    const type = EVENT_TYPES[Math.floor(Math.random() * EVENT_TYPES.length)];
+    const dur  = EVENT_DURATION[type];
+    o.event = { type, timer: dur, maxTimer: dur, resolved: false };
+  }
+
+  // Clear a table's event and re-arm its cooldown for the next one.
+  function clearTableEvent(o) {
+    o.event = null;
+    o.eventCooldown = rollEventCooldown();
+  }
+
+  // Arm the fading resolution flash above a table (✓/✗ in the given colour).
+  function flashTable(o, color, symbol) {
+    o.eventFlashTimer  = 1;
+    o.eventFlashColor  = color;
+    o.eventFlashSymbol = symbol;
+  }
+
+  // Reward for completing a physical fetch event: mood, the serving hostess's
+  // stamina, earnings, and a green flash above the table.
+  function rewardTable(o, earn) {
+    o.mood = Math.min(100, o.mood + 20);
+    o.moodFlashTimer  = 3;
+    const hh = hostesses.find(h => h.target === o);
+    if (hh) hh.stamina = Math.min(STAMINA_MAX, hh.stamina + 5);
+    earnings += earn; updateEarnings();
+    flashTable(o, '#60ff80', '✓');
+  }
+
+  // ── Conversation events (stuck / bored / opportunity) ──────────────────────
+  function openConvoPopup(table) {
+    if (!table.event) return;
+    convoTable = table;
+
+    // Three buttons: the correct (preferred) topic plus two random wrong ones.
+    const correct = table.prefTopic;
+    const wrong = shuffle(TOPICS.map(t => t.id).filter(id => id !== correct)).slice(0, 2);
+    const choices = shuffle([correct, ...wrong]);
+
+    // Hostess hint: the preferred hostess is always right; otherwise her Charm
+    // rank sets how often she points at the correct topic (else a shown wrong one).
+    const h = hostesses.find(hh => hh.target === table);
+    let hint;
+    if (h && h.name === table.prefHostess) {
+      hint = correct;
+    } else {
+      const acc = h ? HINT_ACCURACY[h.stats.charm] : 0.5;
+      hint = Math.random() < acc ? correct : wrong[Math.floor(Math.random() * wrong.length)];
+    }
+    table.event.hintTopic = hint;
+
+    const popup = document.getElementById('convo-popup');
+    popup.innerHTML = '';
+    choices.forEach(id => {
+      const t = TOPICS.find(x => x.id === id);
+      const btn = document.createElement('button');
+      btn.textContent = `${t.emoji} ${t.label}`;
+      btn.onclick = () => resolveConvo(id);
+      popup.appendChild(btn);
+    });
+    // Place the popup beside the table (never overlapping it): to the left when
+    // there's room, otherwise flipped to the right. Show it first so offsetWidth
+    // is measurable, then anchor it vertically centred on the table.
+    popup.style.display = 'block';
+    const pw = popup.offsetWidth;
+    const cy = table.y + table.h / 2;
+    if (table.x - 8 - pw >= 4) {
+      popup.style.transform = 'translate(-100%, -50%)';
+      popup.style.left = (table.x - 8) + 'px';
+    } else {
+      popup.style.transform = 'translate(0, -50%)';
+      popup.style.left = (table.x + table.w + 8) + 'px';
+    }
+    popup.style.top = cy + 'px';
+  }
+
+  function closeConvoPopup() {
+    convoTable = null;
+    document.getElementById('convo-popup').style.display = 'none';
+  }
+
+  function resolveConvo(pickedId) {
+    const table = convoTable;
+    closeConvoPopup();
+    if (!table || !table.event) return;
+    const type    = table.event.type;
+    const correct = pickedId === table.prefTopic;
+    const goodAff = STATE_AFFINITY[moodState(table.mood)].includes(pickedId);
+    const tier = (correct && goodAff) ? 'great' : (correct || goodAff) ? 'good' : 'bad';
+    applyConvoOutcome(table, type, tier);
+    clearTableEvent(table);
+  }
+
+  // Outcome payouts. opportunity is all-upside (even 'bad' gains a little);
+  // 'bored' doubles the bad-mood penalty of a standard conversation.
+  function applyConvoOutcome(o, type, tier) {
+    let dMood, dStam, earn, color, symbol;
+    if (type === 'opportunity') {
+      if (tier === 'great')     { dMood = 50; dStam = 10; earn = 200; color = '#60ff80'; symbol = '✓'; }
+      else if (tier === 'good') { dMood = 20; dStam = 4;  earn = 60;  color = '#ffdd60'; symbol = '✓'; }
+      else                      { dMood = 5;  dStam = 0;  earn = 20;  color = '#ffdd60'; symbol = '✓'; }
+    } else {
+      if (tier === 'great')     { dMood = 35; dStam = 8;  earn = 120; color = '#60ff80'; symbol = '✓'; }
+      else if (tier === 'good') { dMood = 20; dStam = 4;  earn = 60;  color = '#ffdd60'; symbol = '✓'; }
+      else { dMood = (type === 'bored') ? -16 : -8; dStam = -3; earn = 0; color = '#ff6060'; symbol = '✗'; }
+    }
+    o.mood = Math.max(0, Math.min(100, o.mood + dMood));
+    o.moodFlashTimer = 3;
+    const h = hostesses.find(hh => hh.target === o);
+    if (h) h.stamina = Math.max(0, Math.min(STAMINA_MAX, h.stamina + dStam));
+    if (earn) { earnings += earn; updateEarnings(); }
+    flashTable(o, color, symbol);
+  }
+
+  // If the player is mid-fetch for this table's ashtray event, drop the carried
+  // ashtray when the event goes away (so they aren't left holding a stray one).
+  function dropAshtrayIfFor(o) {
+    if (hasAshtray && ashtrayTable === o) {
+      hasAshtray = false; ashtrayClean = false; ashtrayTable = null;
+    }
+  }
+
+  // Table events: each occupied, hostess-attended table raises one event at a
+  // time on a 25–40 s cooldown. An event that times out unresolved costs mood and
+  // hostess stamina. drink_refill / ashtray / menu are resolvable physical chores;
+  // the rest are signalling-only for now.
+  function updateEvents(dt) {
+    if (gamePhase !== 'playing') return;
     for (const o of obstacles) {
       if (o.type !== 'table') continue;
-      if (o.charmCooldown > 0)   o.charmCooldown   = Math.max(0, o.charmCooldown   - dt);
-      if (o.charmFlashTimer > 0) o.charmFlashTimer  = Math.max(0, o.charmFlashTimer - dt);
+      const eligible = o.occupied && !o.billReady && !o.dirty && !o.abandoned &&
+                       hostesses.some(h => h.target === o);
+      if (!eligible) {
+        // Stale event on a table that left the served state — clear and re-arm.
+        if (o.event) { dropAshtrayIfFor(o); o.event = null; o.eventCooldown = rollEventCooldown(); }
+        continue;
+      }
+      if (o.event) {
+        if (convoTable === o) continue;   // its popup is open — pause the timer
+        o.event.timer = Math.max(0, o.event.timer - dt);
+        if (o.event.timer <= 0 && !o.event.resolved) {
+          o.mood = Math.max(0, o.mood - EVENT_EXPIRE_MOOD);
+          o.moodFlashTimer = 3;
+          const hh = hostesses.find(h => h.target === o);
+          if (hh) hh.stamina = Math.max(0, hh.stamina - EVENT_EXPIRE_STAM);
+          dropAshtrayIfFor(o);
+          o.event = null;
+          o.eventCooldown = rollEventCooldown();
+        }
+      } else {
+        o.eventCooldown -= dt;
+        if (o.eventCooldown <= 0) fireEvent(o);
+      }
     }
   }
 
   // Show the mood emoji for 3 s after any discrete mood change. Gradual per-frame
   // decay/stage-boost stays well under the 0.5 threshold, so only real swings
-  // (charm, drink delivery, seating, etc.) trip the flash; re-tripping resets 3 s.
+  // (drink delivery, seating, event expiry, etc.) trip the flash; re-tripping resets 3 s.
   function updateMoodFlash(dt) {
     for (const o of obstacles) {
       if (o.type !== 'table') continue;
       if (o.moodFlashTimer > 0) o.moodFlashTimer = Math.max(0, o.moodFlashTimer - dt);
+      if (o.eventFlashTimer > 0) o.eventFlashTimer = Math.max(0, o.eventFlashTimer - dt);
+      if (o.swingArrowTimer > 0) o.swingArrowTimer = Math.max(0, o.swingArrowTimer - dt);
       if (Math.abs(o.mood - o.prevMood) >= 0.5) o.moodFlashTimer = 3;
+      // Whenever the displayed mood face crosses into a new band, flash the
+      // matching arrow right of the table: green ↑ / red ↓. Driven here (after
+      // every mood system has ticked) so swings, decay, events and the stage
+      // boost all surface it. Gated to two consecutive served frames so the
+      // seating jump from the default mood 100 to the guest's queueMood — and
+      // teardown into dirty/abandoned — don't fire a phantom arrow.
+      const served = (o.occupied || o.billReady) && !o.dirty && !o.abandoned;
+      if (served && o.prevServed && moodEmoji(o.mood) !== moodEmoji(o.prevMood)) {
+        o.swingArrowDir = o.mood > o.prevMood ? 1 : -1;
+        o.swingArrowTimer = 2;
+      }
+      o.prevServed = served;
       o.prevMood = o.mood;
     }
   }
@@ -1750,6 +2049,8 @@
     const magnitude = 5 + Math.floor(Math.random() * 8);   // 5–12 inclusive
     o.mood = Math.max(0, Math.min(100, o.mood + (positive ? magnitude : -magnitude)));
     o.moodFlashTimer = 3;
+    // The ↑/↓ arrow is armed centrally in updateMoodFlash whenever the mood
+    // emoji actually changes band — so swings, decay, events all surface it.
   }
 
   // Each table with a seated guest and an assigned hostess swings its mood every
@@ -1757,6 +2058,7 @@
   function updateSwings(dt) {
     for (const o of obstacles) {
       if (o.type !== 'table') continue;
+      if (convoTable === o) continue;   // mood frozen while its convo popup is open
       const active = o.occupied && !o.billReady && !o.abandoned && !o.dirty;
       const h = active ? hostesses.find(x => x.target === o) : null;
       if (!h) { o.swingTimer = 0; continue; }       // no active service → no swings
@@ -1784,31 +2086,20 @@
     if (keys['e'] && nearBar) { prepLocked = true; prepProgress = 0; }
   }
 
-  function updateDrinkOrder(dt) {
-    if (gamePhase === 'done' || drinkOrderTable) return;
-    drinkOrderTimer -= dt;
-    if (drinkOrderTimer > 0) return;
-    drinkOrderTimer = 30 + Math.random() * 30;          // reset regardless of outcome
-    const eligible = obstacles.filter(o => o.type === 'table' && o.occupied && !o.abandoned);
-    if (eligible.length === 0) return;
-    const table  = eligible[Math.floor(Math.random() * eligible.length)];
-    const server = hostesses.find(h => h.target === table && h.status === 'serving');
-    const allure = server ? RANK_MULT[server.stats.allure] : 1;
-    const chance = Math.min(DRINK_CAP, DRINK_BASE * allure);
-    if (Math.random() < chance) drinkOrderTable = table;
-  }
 
   function updateBillAndClean(dt) {
     if (gamePhase === 'done' || modalTable) {
       billTable = null; billProgress = 0;
       cleanTable = null; cleanProgress = 0;
+      cleaningTable = null; cleaningProgress = 0;
       return;
     }
-    const { billTarget, cleanTarget } = getContext();
+    const { billTarget, cleanTarget, cleaningTarget } = getContext();
     const eHeld = !!keys['e'];
 
     if (eHeld && billTarget) {
       cleanTable = null; cleanProgress = 0;
+      cleaningTable = null; cleaningProgress = 0;
       if (billTable !== billTarget) { billTable = billTarget; billProgress = 0; }
       billProgress += dt;
       if (billProgress >= BILL_DURATION) {
@@ -1816,28 +2107,40 @@
         const eleg = hh ? RANK_MULT[hh.stats.elegance] : 1;
         const earned = Math.round(500 * eleg * (billTable.mood / 100));
         earnings += earned; updateEarnings();
-        if (hh) { hh.status = 'returning'; hh.target = null; hh.hint = null; refreshPanel(); }
+        if (hh) { hh.status = 'returning'; hh.target = null; refreshPanel(); }
         billTable.billReady = false; billTable.dirty = true; billTable.occupied = false;
         billTable = null; billProgress = 0;
         checkAllCleared();
       }
     } else if (eHeld && cleanTarget) {
       billTable = null; billProgress = 0;
+      cleaningTable = null; cleaningProgress = 0;
       if (cleanTable !== cleanTarget) { cleanTable = cleanTarget; cleanProgress = 0; }
       cleanProgress += dt;
       if (cleanProgress >= CLEAN_DURATION) {
         const h = hostesses.find(h => h.target === cleanTable);
-        if (h) { h.status = 'returning'; h.target = null; h.hint = null; refreshPanel(); }
+        if (h) { h.status = 'returning'; h.target = null; refreshPanel(); }
         cleanTable.occupied = false; cleanTable.mood = 100; cleanTable.abandoned = false;
         cleanTable.billReady = false; cleanTable.dirty = false;
         cleanTable.guestTimer = null; cleanTable.extendFlash = 0;
-        cleanTable.prefHostess = null; cleanTable.prefTopic = null; cleanTable.dangerTimer = null;
+        cleanTable.prefHostess = null; cleanTable.dangerTimer = null; cleanTable.event = null;
         cleanTable = null; cleanProgress = 0;
         checkAllCleared();
+      }
+    } else if (eHeld && cleaningTarget) {
+      // Mid-session 'cleaning' event: hold E 3s on the occupied table → resolve.
+      billTable = null; billProgress = 0;
+      cleanTable = null; cleanProgress = 0;
+      if (cleaningTable !== cleaningTarget) { cleaningTable = cleaningTarget; cleaningProgress = 0; }
+      cleaningProgress += dt;
+      if (cleaningProgress >= CLEAN_EVENT_DURATION) {
+        clearTableEvent(cleaningTable); rewardTable(cleaningTable, 80);
+        cleaningTable = null; cleaningProgress = 0;
       }
     } else {
       billTable = null; billProgress = 0;
       cleanTable = null; cleanProgress = 0;
+      cleaningTable = null; cleaningProgress = 0;
     }
   }
 
@@ -1856,20 +2159,16 @@
         if (h.status === 'walking') {
           h.status = 'serving';
           h.target.guestTimer = 20 + Math.random() * 25;
-          // Assign hint: correct if right hostess, otherwise 50% chance of a wrong topic
-          const correct = h.target.prefTopic;
-          if (h.name === h.target.prefHostess || Math.random() < 0.5) {
-            h.hint = correct;
-          } else {
-            const others = CHARM_TOPICS.filter(t => t !== correct);
-            h.hint = others[Math.floor(Math.random() * others.length)];
+          // The preferred hostess showing up lifts the guest's mood on arrival.
+          if (h.name === h.target.prefHostess && !h.target.billReady) {
+            h.target.mood = Math.min(100, h.target.mood + PREF_ARRIVE_BOOST);
+            h.target.moodFlashTimer = 3;   // surface the emoji so the lift is visible
           }
         } else if (h.status === 'toStage') {
           h.status = 'ready';                       // waiting on stage for the show
           if (h.stageTarget) h.stageTarget.stageState = 'HOSTESS_READY';
         } else {
           h.status = 'idle';
-          h.hint = null;
         }
         anyChanged = true;
       } else {
@@ -1888,35 +2187,12 @@
 
   function updateStamina(dt) {
     for (const h of hostesses) {
-      if (h.status === 'idle' && inStaffArea(h) && h.stamina < STAMINA_MAX) {
+      if (h.status === 'serving') {
+        // Continuous fatigue while attending a table. (Performing-show drain is
+        // handled in updateStages so it only runs during the show, not cooldown.)
+        drainStamina(h, STAMINA_DRAIN_ATTEND * dt);
+      } else if (h.status === 'idle' && inStaffArea(h) && h.stamina < STAMINA_MAX) {
         h.stamina = Math.min(STAMINA_MAX, h.stamina + STAMINA_REGEN * dt);
-      }
-    }
-  }
-
-  function updateHints(dt) {
-    for (const h of hostesses) {
-      if (h.status !== 'serving' || !h.hint || !h.target) {
-        h.hintTimer = 0; h.hintRollTimer = 0; continue;
-      }
-      const near = distToRect(player.x, player.y,
-        h.target.x, h.target.y, h.target.w, h.target.h) < 70;
-      if (!near) {
-        h.hintTimer = 0; h.hintRollTimer = 0; continue;
-      }
-      if (h.hintTimer > 0) {
-        h.hintTimer -= dt;
-        if (h.hintTimer <= 0) {
-          h.hintTimer = 0;
-          h.hintRollTimer = 1 + Math.random() * 2; // brief pause before next roll
-        }
-      } else if (h.hintRollTimer > 0) {
-        h.hintRollTimer -= dt;
-      } else {
-        // Roll: lower mood → higher chance (10 % at full mood, 90 % at 0)
-        const chance = 0.1 + (1 - h.target.mood / 100) * 0.8;
-        if (Math.random() < chance) h.hintTimer = 2.5 + Math.random() * 1.5;
-        h.hintRollTimer = 1.5 + Math.random() * 2;
       }
     }
   }
@@ -1930,11 +2206,10 @@
         if (spawnTimer >= SPAWN_INTERVAL) { spawnGuest(); spawnTimer -= SPAWN_INTERVAL; }
         updateQueue(dt);
       }
-      updateDrinkOrder(dt);
       updateGuestTimers(dt);
     }
 
-    if (!modalTable && !modalStage && !charmPopupTable && !stagePromptStage &&
+    if (!modalTable && !modalStage && !stagePromptStage && !convoTable &&
         !shopOpen && !dragState && !prepLocked && gamePhase !== 'done') {
       let dx = 0, dy = 0;
       if (keys['w']) dy -= 1;
@@ -1959,13 +2234,12 @@
       updateMood(dt);
       updateSwings(dt);
       updateBarPrep(dt);
-      updateCharmCooldowns(dt);
+      updateEvents(dt);
       updateBillAndClean(dt);
       updateStages(dt);
       updateSofas(dt);
       updateHostesses(dt);
       updateStamina(dt);
-      updateHints(dt);
       updateMoodFlash(dt);
 
       panelTimer += dt;
@@ -1992,18 +2266,75 @@
     return '😄';
   }
 
-  // Mood emoji above a seated table. Shown when: mood ≤ 30 (warning light),
-  // within 3 s of a mood change (moodFlashTimer), the player is in charm range,
-  // or danger is active (angry face pinned). Otherwise hidden.
+  // Guest mood face, drawn in the centre of a seated table and always visible
+  // (danger pins the angry face). The conversation popup swaps it for the state
+  // face via drawClientState.
   function drawMoodEmoji(o) {
     if (!((o.occupied || o.billReady) && !o.dirty && !o.abandoned)) return;
-    const danger  = o.dangerTimer !== null;
-    const inRange = distToRect(player.x, player.y, o.x, o.y, o.w, o.h) < 30;
-    if (!(danger || o.mood <= 30 || o.moodFlashTimer > 0 || inRange)) return;
+    const danger = o.dangerTimer !== null;
     ctx.save();
     ctx.font = '26px "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(danger ? '😡' : moodEmoji(o.mood), o.x + o.w / 2, o.y - 20);
+    ctx.fillText(danger ? '😡' : moodEmoji(o.mood), o.x + o.w / 2, o.y + o.h / 2);
+    ctx.restore();
+  }
+
+  // Below the table: the serving hostess's name, or — while an event is live —
+  // the event glyph (during a conversation popup, her topic hint instead).
+  function drawTableServer(o) {
+    if (o.dirty || o.abandoned) return;   // nothing below a finished table
+    if (o.event) {
+      const glyph = (convoTable === o && o.event.hintTopic)
+        ? topicEmoji(o.event.hintTopic) : EVENT_EMOJI[o.event.type];
+      ctx.save();
+      ctx.font = '22px "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(glyph, o.x + o.w / 2, o.y + o.h + 16);
+      ctx.restore();
+      return;
+    }
+    const h = hostesses.find(x => x.target === o && x.status === 'serving');
+    if (!h) return;
+    ctx.save();
+    ctx.fillStyle = h.color;
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText(h.name, o.x + o.w / 2, o.y + o.h + 6);
+    ctx.restore();
+  }
+
+  // Mood-swing indicator: a green ↑ / red ↓ to the right of the table for 2 s.
+  function drawSwingArrow(o) {
+    if (!o.swingArrowTimer || o.swingArrowTimer <= 0) return;
+    const up = o.swingArrowDir > 0;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, o.swingArrowTimer / 0.5);   // fade out in the last 0.5 s
+    ctx.font = 'bold 22px monospace';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = up ? '#60ff80' : '#ff6060';
+    ctx.fillText(up ? '↑' : '↓', o.x + o.w + 6, o.y + o.h / 2);
+    ctx.restore();
+  }
+
+  // Client emotional-state face in the centre of a table — shown only during its
+  // conversation popup, in place of the normal mood emoji.
+  function drawClientState(o) {
+    ctx.save();
+    ctx.font = '26px "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(STATE_EMOJI[moodState(o.mood)], o.x + o.w / 2, o.y + o.h / 2);
+    ctx.restore();
+  }
+
+  // Brief resolution flash above a table (✓/✗ in the outcome's colour).
+  function drawEventFlash(o) {
+    if (!o.eventFlashTimer || o.eventFlashTimer <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, o.eventFlashTimer / 0.4);
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = o.eventFlashColor || '#60ff80';
+    ctx.fillText(o.eventFlashSymbol || '✓', o.x + o.w / 2 + 16, o.y - 20);
     ctx.restore();
   }
 
@@ -2040,34 +2371,6 @@
       ctx.lineTo(cx + (i < 2 ? 4 : 2), cy - 5 + i * 4);
       ctx.stroke();
     }
-    ctx.restore();
-  }
-
-  function drawHint(h) {
-    if (!h.hint || h.status !== 'serving' || h.hintTimer <= 0) return;
-    ctx.save();
-    ctx.font = 'bold 9px monospace';
-    const tw = ctx.measureText(h.hint).width;
-    const pad = 5, bh = 14;
-    const bw = tw + pad * 2;
-    const bx = h.x - bw / 2;
-    const by = h.y - HOSTESS_R - bh - 10;
-    // Bubble box
-    ctx.fillStyle = 'rgba(255,255,230,0.93)';
-    ctx.strokeStyle = 'rgba(150,130,70,0.8)';
-    ctx.lineWidth = 1;
-    ctx.fillRect(bx, by, bw, bh);
-    ctx.strokeRect(bx, by, bw, bh);
-    // Thought dots
-    ctx.fillStyle = 'rgba(255,255,230,0.93)';
-    ctx.strokeStyle = 'rgba(150,130,70,0.8)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath(); ctx.arc(h.x, by + bh + 3, 2.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.arc(h.x, by + bh + 8, 1.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    // Label
-    ctx.fillStyle = '#2a2010';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(h.hint, h.x, by + bh / 2);
     ctx.restore();
   }
 
@@ -2195,6 +2498,34 @@
     ctx.closePath();
   }
 
+  // Bar: a 2×5 counter split into three vertical zones, each carrying a
+  // permanent emoji label drawn at its centre — 📋 menu (top cell),
+  // 🥂 drink prep (middle 3 cells), 🚬 trash (bottom cell).
+  function drawBar(o) {
+    ctx.fillStyle = o.color;
+    ctx.fillRect(o.x, o.y, o.w, o.h);
+    // Zone dividers after the top cell and before the bottom cell.
+    const yTop = o.y + CELL;       // menu / drink boundary
+    const yBot = o.y + CELL * 4;   // drink / trash boundary
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(o.x, yTop + 0.5); ctx.lineTo(o.x + o.w, yTop + 0.5);
+    ctx.moveTo(o.x, yBot + 0.5); ctx.lineTo(o.x + o.w, yBot + 0.5);
+    ctx.stroke();
+    ctx.restore();
+    // Permanent zone emoji, each centred in its zone.
+    const cx = o.x + o.w / 2;
+    ctx.save();
+    ctx.font = '20px "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('📋', cx, o.y + CELL / 2);             // top cell centre
+    ctx.fillText('🥂', cx, o.y + CELL + CELL * 1.5);    // middle 3-cell centre
+    ctx.fillText('🚬', cx, o.y + CELL * 4 + CELL / 2);  // bottom cell centre
+    ctx.restore();
+  }
+
   // Sofa: a small rounded couch; warm terracotta, distinct from tables.
   function drawSofa(o) {
     const cx = o.x + o.w / 2;
@@ -2293,18 +2624,18 @@
       if (dragState && dragState.source === 'placed' && dragState.obstacle === o) continue;
       if (o.type === 'stage') { drawStage(o); continue; }
       if (o.type === 'sofa')  { drawSofa(o);  continue; }
+      if (o.type === 'bar')   { drawBar(o);   continue; }
       let fillColor = o.color, label = o.label, labelColor;
       if (o.type === 'table') {
         if (o.dirty) {
           fillColor = '#5a4020'; label = 'DIRTY';
         } else if (o.billReady) {
-          fillColor = '#3d5a3d'; label = 'OCCUPIED';
-          drawBillIcon(o.x + o.w / 2, o.y - 28);
+          fillColor = '#3d5a3d'; label = '';            // mood face fills the centre
+          drawBillIcon(o.x + o.w / 2 + 24, o.y - 20);   // right of the mood emoji
         } else if (o.abandoned) {
           fillColor = '#3a2525'; label = 'ABANDONED'; labelColor = 'rgba(200,80,80,0.85)';
         } else if (o.occupied) {
-          fillColor = '#3d5a3d'; label = 'OCCUPIED';
-          if (o === drinkOrderTable) drawDrinkIcon(o.x + o.w / 2, o.y - 28);
+          fillColor = '#3d5a3d'; label = '';            // mood face fills the centre
 
           // Preferred hostess label — hide once a hostess is assigned
           if (o.prefHostess && !hostesses.some(h => h.target === o)) {
@@ -2349,39 +2680,23 @@
             ctx.restore();
           }
 
-          // Charm result flash (✓ green / ✗ yellow)
-          if (o.charmFlashTimer > 0) {
-            const alpha = Math.min(1, o.charmFlashTimer / 0.5);
-            ctx.save();
-            ctx.globalAlpha = alpha;
-            ctx.font = 'bold 13px monospace';
-            ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-            ctx.fillStyle = o.charmFlashCorrect ? '#60ff80' : '#ffdd60';
-            ctx.fillText(o.charmFlashCorrect ? '✓' : '✗', o.x + o.w / 2, o.y - 22);
-            ctx.restore();
-          }
-
-          // Charm cooldown indicator inside table
-          if (o.charmCooldown > 0) {
-            ctx.save();
-            ctx.font = '8px monospace';
-            ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-            ctx.fillStyle = 'rgba(180,180,180,0.7)';
-            ctx.fillText('charm ' + Math.ceil(o.charmCooldown) + 's', o.x + o.w / 2, o.y + o.h - 4);
-            ctx.restore();
-          }
         }
       }
       ctx.fillStyle = fillColor; ctx.fillRect(o.x, o.y, o.w, o.h);
-      drawLabel(label, o.x, o.y, o.w, o.h, labelColor);
+      if (label) drawLabel(label, o.x, o.y, o.w, o.h, labelColor);
       if (o.type === 'table') {
+        drawTableServer(o);     // hostess name / event glyph, below the table
         if (o.dangerTimer !== null) drawDangerBorder(o);
-        drawMoodEmoji(o);
+        if (convoTable === o) drawClientState(o); else drawMoodEmoji(o);
+        drawEventFlash(o);
+        drawSwingArrow(o);
       }
     }
 
-    // Hostesses
+    // Hostesses (a hostess serving a table is hidden — she's drawn as the name
+    // below her table instead; see drawTableServer).
     for (const h of hostesses) {
+      if (h.status === 'serving') continue;
       ctx.fillStyle = h.color;
       ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(h.x, h.y, HOSTESS_R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -2390,7 +2705,6 @@
       ctx.textAlign = 'center'; ctx.textBaseline = 'top';
       ctx.fillText(h.name, h.x, h.y + HOSTESS_R + 2);
       ctx.restore();
-      drawHint(h);
     }
 
     // Guest queue at entrance
@@ -2398,7 +2712,7 @@
     if (queue.length > 0) {
       const sp = GUEST_R * 2 + 6;
       const sx = ez.x + (ez.w - (queue.length * sp - 6)) / 2 + GUEST_R;
-      const cy = ez.y + ez.h / 2;
+      const cy = ez.y + ez.h - CELL / 2;   // bottom row, leaving room above for the mood emoji
       queue.forEach((g, i) => {
         const gx = sx + i * sp;
         ctx.fillStyle = g.color;
@@ -2422,9 +2736,19 @@
     ctx.fillStyle = '#ffffff';
     ctx.beginPath(); ctx.arc(player.x, player.y, R, 0, Math.PI * 2); ctx.fill();
 
-    if (hasTray) {
-      ctx.fillStyle = '#aaddff'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(player.x, player.y - R - 6, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Carried items, side by side above the player (a tray may coexist with one
+    // of the others, so they each get their own glyph).
+    const carried = [];
+    if (hasTray)    carried.push('🥂');
+    if (hasMenu)    carried.push('📋');
+    if (hasAshtray) carried.push('🚬');
+    if (carried.length) {
+      ctx.save();
+      ctx.font = '14px "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const gap = 16, x0 = player.x - (carried.length - 1) * gap / 2;
+      carried.forEach((e, i) => ctx.fillText(e, x0 + i * gap, player.y - R - 10));
+      ctx.restore();
     }
 
     // "Finish up" notice during ending phase
@@ -2448,21 +2772,32 @@
       drawProgressBar(player.x, promptY, billProgress / BILL_DURATION, '#e0e050');
     } else if (cleanTable && cleanProgress > 0) {
       drawProgressBar(player.x, promptY, cleanProgress / CLEAN_DURATION, '#e08830');
+    } else if (cleaningTable && cleaningProgress > 0) {
+      drawProgressBar(player.x, promptY, cleaningProgress / CLEAN_EVENT_DURATION, '#7ad0a0');
     } else {
-      const { nearEntrance, seatTarget, assignTarget, charmTarget,
+      const { nearEntrance, seatTarget, assignTarget,
               nearBar, deliverTarget, billTarget, cleanTarget, stageTarget,
-              sofaSeatTarget, sofaDeliver } = getContext();
+              sofaSeatTarget, sofaDeliver, barMenuReady, barTrashReady,
+              menuDeliver, ashtrayPickup, ashtrayDeliver, cleaningTarget, convoTarget } = getContext();
+      // Order mirrors handleE()'s resolution so the prompt always names the
+      // action E will actually perform.
       const prompt = billTarget     ? 'Hold E: collect bill (2s)'
                    : cleanTarget    ? 'Hold E: clean table (4s)'
+                   : barMenuReady   ? (hasMenu ? 'E: drop menu' : 'E: pick up menu')
+                   : barTrashReady  ? 'E: empty ashtray'
+                   : menuDeliver    ? 'E: deliver menu'
+                   : ashtrayDeliver ? 'E: return ashtray'
+                   : ashtrayPickup  ? 'E: pick up ashtray'
+                   : cleaningTarget ? 'Hold E: clean table'
                    : deliverTarget  ? 'E: deliver drinks'
                    : sofaDeliver    ? 'E: deliver drinks'
-                   : nearBar        ? 'Hold E: prepare drinks'
+                   : convoTarget    ? 'E: chat'
+                   : nearBar        ? 'Hold E: prepare drink'
                    : nearEntrance   ? 'E: pick up guest'
                    : seatTarget     ? 'E: seat guest'
                    : sofaSeatTarget ? 'E: seat at sofa'
                    : escorting      ? 'E: return to queue'
                    : assignTarget   ? 'E: assign hostess'
-                   : charmTarget    ? 'E: charm'
                    : stageTarget    ? 'E: open stage'
                    : '';
       if (prompt) {
