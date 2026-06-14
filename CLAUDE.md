@@ -7,11 +7,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Single-file HTML5 Canvas top-down 2D cabaret build-and-manage game. The player
 builds a club during a pre-open phase (shop for furniture/hostesses, place them
 on a grid), then runs a 5-minute night seating guests, assigning hostesses,
-resolving table events (fetch chores and conversation topic-picks), serving
-drinks, and running pole-dance shows — across recurring days with a persistent
-economy.
+resolving timed table events (fetch chores), serving drinks, and running
+pole-dance shows — across recurring days with a persistent economy.
 
-**File:** `cabaret.html` — all HTML, CSS, and JS in one file (~2850 lines).
+**File:** `cabaret.html` — all HTML, CSS, and JS in one file (~3000 lines).
 
 ## Remote
 
@@ -31,10 +30,10 @@ GitHub: https://github.com/elamhut/mimosa_web
 - Game world rendered on `<canvas id="c">` (800×600). The top `ROOM_H` (512px) is
   the play area; the bottom strip is reserved for HUD/inventory.
 - UI overlays are DOM elements: `#modal` (hostess picker, shared by table-assign
-  and stage-assign), `#convo-popup` (conversation topic-pick), `#stage-prompt`,
-  `#panel` (live hostess roster + stamina), `#money`, `#earnings`, `#timer`,
-  `#end-overlay`, `#day-summary`, `#pre-open-controls`, `#open-error`,
-  `#shop-modal`, `#mgmt-modal`, `#toast`.
+  and stage-assign), `#stage-prompt`,
+  `#drink-menu` (drink type selection), `#panel` (live hostess roster + stamina),
+  `#money`, `#earnings`, `#timer`, `#end-overlay`, `#day-summary`,
+  `#pre-open-controls`, `#open-error`, `#shop-modal`, `#mgmt-modal`, `#toast`.
 
 ### Two-layer phase model
 The game runs **two orthogonal phase variables** — always check both:
@@ -60,7 +59,8 @@ The game runs **two orthogonal phase variables** — always check both:
   `#day-summary`). Rebuilds every obstacle through `createObstacle()` to wipe
   per-night state while keeping placement, resets hostesses/player/timers,
   refreshes shop candidates, returns to PRE_OPEN.
-- Cheat: pressing **`i`** during PRE_OPEN adds $100.
+- Cheats: **`i`** during PRE_OPEN adds $100; **`-`** / **`=`** during OPEN
+  subtract / add 30s to the session timer.
 
 ### Grid & furniture placement
 - `CELL=32`, `GRID_COLS=25`, `GRID_ROWS=16`. `ROOM_W=800`, `ROOM_H=512`. A
@@ -83,9 +83,10 @@ The game runs **two orthogonal phase variables** — always check both:
 const W = 800, H = 600;
 const WALL = 32, SPEED = 150, R = 14, GUEST_R = 9, HOSTESS_R = 9;
 const HOSTESS_SPEED = 80, SPAWN_INTERVAL = 20;
-const PREP_DURATION = 4.5, BILL_DURATION = 2, CLEAN_DURATION = 4; // CLEAN_DURATION = dirty-table clean
+const PREP_DURATION = 1.125, BILL_DURATION = 2, CLEAN_DURATION = 4; // CLEAN_DURATION = dirty-table clean
 const CLEAN_EVENT_DURATION = 3;  // hold-E for the mid-session 'cleaning' event
-const SESSION_LENGTH = 300; // 5 minutes
+const SESSION_LENGTH = 300;   // 5-minute night
+const SESSION_DURATION = 45;  // fixed served-session block (first block + each extension)
 
 const CELL = 32, HUD_HEIGHT = 84, HUD_BOTTOM_OFFSET = 72;
 const GRID_COLS = 25, GRID_ROWS = 16, WALL_CELLS = 1;
@@ -94,7 +95,7 @@ const ROOM_W = 800, ROOM_H = 512;
 // Hostess stats
 const STAT_RANKS = ['F','D','C','B','A','S','SS','SSS'];
 const RANK_MULT  = { F:0.6, D:0.7, C:1.0, B:1.1, A:1.25, S:1.4, SS:1.6, SSS:1.85 };
-const STAMINA_MAX = 100, STAMINA_REGEN = 0.5, STAMINA_DRAIN = 10, STAMINA_LOCK = 20;
+const STAMINA_MAX = 100, STAMINA_REGEN = 0.3, STAMINA_DRAIN = 10, STAMINA_LOCK = 20;
 const EXTEND_BASE = 0.5, EXTEND_WRONG = 0.1, EXTEND_CAP = 0.8;
 
 // Shop / roster
@@ -106,17 +107,23 @@ const STAGE_COOLDOWN = 5, STAGE_DRAIN = 40, STAGE_MOOD = 0.5;
 const SOFA_WAIT = 60, SOFA_PAY = 150, SOFA_DRINK_PAY = 100;
 const SOFA_DRINK_BASE = 0.3, SOFA_DRINK_CAP = 0.6, SOFA_DRINK_INTERVAL = 15;
 
-// Table events (fire on occupied, hostess-attended tables)
-const EVENT_TYPES    = ['drink_refill','ashtray','menu','cleaning','stuck','bored','opportunity']; // 7 types
-const EVENT_DURATION = { drink_refill:30, ashtray:25, menu:30, cleaning:25, stuck:20, bored:15, opportunity:20 };
-const EVENT_EMOJI    = { drink_refill:'🥂', ashtray:'🚬', menu:'📋', cleaning:'🧹', stuck:'😰', bored:'🥱', opportunity:'🤩' };
-const EVENT_COOLDOWN_MIN = 25, EVENT_COOLDOWN_MAX = 40;   // s between events
-const EVENT_EXPIRE_MOOD  = 15, EVENT_EXPIRE_STAM  = 5;    // penalty when an event times out
+// Table events — three-phase deterministic system
+const EVENT_TYPES = ['drink_refill','ashtray','menu','cleaning','ice','ladies_glass'];
+const EVENT_EMOJI = { drink_refill:'🥂', ashtray:'🚬', menu:'📋', cleaning:'🧹',
+                      ice:'🧊', ladies_glass:'🍷' };
+const EVENT_WINDOW = 15;        // seconds before an unresolved event expires
+const LADIES_GLASS_STAMINA = 25; // stamina restored to hostess on ladies glass delivery
+const PHASE_FIRE_TIMES = [5, 20, 35];   // seconds elapsed when each phase event fires
+const PHASE_WEIGHTS = [
+  { menu:6, drink_refill:3, ashtray:0, cleaning:0, ice:0, ladies_glass:1 }, // arrival
+  { menu:1, drink_refill:6, ashtray:3, cleaning:3, ice:3, ladies_glass:1 }, // comfort
+  { menu:0, drink_refill:3, ashtray:6, cleaning:3, ice:6, ladies_glass:1 }, // decline
+];
 
-// Conversation topics (table.prefTopic stores a topic id)
-const TOPICS = [ {id:'humor',emoji:'😂'}, {id:'work',emoji:'💼'}, {id:'sports',emoji:'⚽'},
-                 {id:'life',emoji:'💭'}, {id:'romance',emoji:'❤️'} ];
-const HINT_ACCURACY = { F:0.30, D:0.30, C:0.50, B:0.65, A:0.65, S:0.85, SS:0.85, SSS:0.85 };
+// Heartbeat
+const HEARTBEAT_INTERVAL = 5;     // seconds between mood swings while a hostess is serving
+const HEARTBEAT_STAGE_WEIGHT = 0.15;  // favorability bonus per performing stage
+const HEARTBEAT_STAGE_CAP    = 0.45;  // total stage bonus cap
 ```
 
 ### Zones (fixed)
@@ -132,9 +139,9 @@ entrance.
   `hireCost` = `max(200, round(300 × avgMult³ /50)×50)` where `avgMult = statSum/4`
   (so cost scales cubically with average rank: ~$200 all-F → ~$1900 all-SSS), and
   `commission` (~12% of hireCost/day, to nearest $10).
-- Stats feed multipliers via `RANK_MULT`: Charm → extend chance + mood-swing
-  favorability (and via `HINT_ACCURACY` → conversation-hint accuracy), Elegance →
-  bill/sofa payouts, Allure → sofa drink-order chance. **Endurance** is the exception:
+- Stats feed multipliers via `RANK_MULT`: Charm → extend chance + heartbeat
+  swing favorability, Elegance → bill/sofa payouts, Allure → sofa drink-order
+  chance. **Endurance** is the exception:
   it scales stamina drain via its own `ENDURANCE_DRAIN` table (F 2.5 → SSS 0.3),
   NOT `RANK_MULT` — `RANK_MULT[endurance]` is still used only in `statSumOf`
   (hire cost).
@@ -170,17 +177,22 @@ stamina, stats, statSum, hireCost, commission }`.
 - Only one PRE_OPEN modal open at a time — `openShop`/`openMgmt` close the other.
 
 ### Input model
-- WASD moves the player (blocked while a modal/popup/drag/prep is active or `done`).
-- All world interactions go through `handleE()` (tap E). `getContext()` computes
-  what's available each frame and returns the frozen `NONE` object when any modal
-  is open, `gamePhase === 'done'`, or `dayPhase !== 'OPEN'`.
+- WASD moves the player (blocked while a modal/popup/drag/prep/drinkMenu is active
+  or `done`).
+- All world interactions go through `handleE()` (tap E). `handleE` is called only
+  on `keydown` with `!e.repeat` — key-repeat while holding E does not re-fire it,
+  preventing carry items from being auto-dropped after prep completes.
+- `getContext()` computes what's available each frame and returns the frozen `NONE`
+  object when any modal is open (including `drinkMenuOpen`), `gamePhase === 'done'`,
+  or `dayPhase !== 'OPEN'`.
 - `getContext()` fields: `nearEntrance, seatTarget, assignTarget, nearBar,
-  deliverTarget, billTarget, cleanTarget, stageTarget, sofaSeatTarget,
-  sofaDeliver, barZone, barMenuReady, barTrashReady, menuDeliver, ashtrayPickup,
-  ashtrayDeliver, cleaningTarget, convoTarget`. **Always destructure every field you use** — a missing one is a
-  ReferenceError that silently aborts the caller (`handleE`/`draw`). The prompt
-  chain in `draw()` mirrors `handleE()`'s resolution order so the on-screen
-  prompt always names the action E will perform.
+  drinkDropReady, deliverTarget, iceDeliver, ladiesGlassDeliver, billTarget,
+  cleanTarget, stageTarget, sofaSeatTarget, sofaDeliver, barZone, barMenuReady,
+  barTrashReady, menuDeliver, ashtrayPickup, ashtrayDeliver, cleaningTarget`.
+  **Always destructure every field you use** — a missing one is a ReferenceError
+  that silently aborts the caller (`handleE`/`draw`). The prompt chain in `draw()`
+  mirrors `handleE()`'s resolution order so the on-screen prompt always names the
+  action E will perform.
 - Hold-E actions (bar prep, collect bill, clean) are driven by `keys['e']` inside
   per-system update functions, not by `handleE`.
 
@@ -194,105 +206,125 @@ labels are drawn per-zone in `drawBar`. `getContext` derives:
   `menu` event is active somewhere and the one "other item" slot is free
   (`!hasAshtray`), or **drop** a carried menu back at any time (so it can't get
   stuck if the event expires while carrying).
-- `nearBar` — in the drink zone with a drink reason (a sofa order or a
-  `drink_refill` event) and not already carrying a tray → the hold-E prep
-  mechanic (`updateBarPrep`, `PREP_DURATION`) makes a tray.
+- `nearBar` — in the drink zone, not carrying any drink item, not prepLocked →
+  tap E opens the `#drink-menu` selection popup (Guest Drink / Ice / Ladies Glass).
+  Prep is **always available** here — no event or sofa order required.
+- `drinkDropReady` — in the drink zone while carrying any drink-type item
+  (`hasTray || hasIce || hasLadiesGlass`) → tap E drops the item immediately.
 - `barTrashReady` — in the trash zone carrying a **dirty** ashtray
   (`hasAshtray && !ashtrayClean`) → tap E empties it (sets `ashtrayClean`).
 
 ### Player carry items
-Three independent carry flags drive the physical fetch events: `hasTray`
-(drink), `hasMenu`, `hasAshtray` (+ `ashtrayClean` and `ashtrayTable` — the table
-the ashtray must return to). A tray may coexist with **one** of menu/ashtray (menu
-and ashtray are mutually exclusive). Each carried item draws its own emoji above
-the player (🥂 tray / 📋 menu / 🚬 ashtray — same 🚬 whether dirty or clean). All
-reset in `startNextDay`.
+**Drink-type items** (mutually exclusive — only one at a time):
+- `hasTray` — guest drink tray (🥂), for `drink_refill` events and sofa orders
+- `hasIce` — ice (🧊), for `ice` events
+- `hasLadiesGlass` — ladies glass (🍷), for `ladies_glass` events
 
-### Table events (`updateEvents`, `fireEvent`)
-An occupied, hostess-attended table (not bill/dirty/abandoned) runs a
-25–40s `eventCooldown`; on expiry it rolls one random `EVENT_TYPES` event onto
-`table.event = { type, timer, maxTimer, resolved }`. One event per table; events
-fire only in `gamePhase === 'playing'`. An unresolved event whose `timer` hits 0
-costs `EVENT_EXPIRE_MOOD`/`EVENT_EXPIRE_STAM`, then clears and re-arms. Resolving
-clears the event via `clearTableEvent`. `updateEvents` auto-clears events on
-tables that left the served state; `startEndPhase` clears all events. The active
-event's `EVENT_EMOJI[type]` is drawn **below** the table by `drawTableServer`,
-where it replaces the serving hostess's name (see **Table visuals**).
+**Non-drink items** (one allowed alongside a drink item; menu/ashtray mutually exclusive):
+- `hasMenu` — menu (📋), for `menu` events
+- `hasAshtray` + `ashtrayClean` + `ashtrayTable` — dirty (🚬) or clean (✨) ashtray
+
+**Drink prep flow** (two-step E interaction):
+1. E tap at drink zone (no drink carried) → `#drink-menu` popup opens
+2. Click option → `prepType` set + `drinkTypeChosen = true`, menu closes — nothing starts yet
+3. E tap at drink zone again (`drinkTypeChosen` true) → `prepLocked = true`, bar starts filling
+4. Hold E for `PREP_DURATION` (1.125s) → produces the item (`hasTray`/`hasIce`/`hasLadiesGlass`)
+5. After completion, E is still `!e.repeat`-guarded — player must release before any follow-up
+
+All drink carries and `drinkTypeChosen` reset in `startNextDay`.
+
+### Table events — three-phase deterministic system (`updatePhaseEvents`)
+Each 45-second served session is divided into three phases. Exactly one event
+fires per phase at a fixed elapsed time:
+- **Arrival** (fires at 5s): mostly `menu`, occasional `drink_refill`, rare `ladies_glass`
+- **Comfort** (fires at 20s): mix of `drink_refill`, `ashtray`, `cleaning`, `ice`, rare `ladies_glass`
+- **Decline** (fires at 35s): skews `ashtray` and `ice`, plus `drink_refill`/`cleaning`, rare `ladies_glass`
+
+Per-table state tracks this: `sessionElapsed` counts up from 0 while a hostess
+is actively serving; `firedPhases[3]` (boolean array) ensures each phase fires
+exactly once. Both reset when the hostess arrives and when a guest extends.
+
+Event is set as `table.event = { type, timer: EVENT_WINDOW, maxTimer: EVENT_WINDOW }`.
+The 15-second window counts down in `updatePhaseEvents`; if unresolved at 0:
+`jumpBandDown(mood, 1)` + −5 hostess stamina + `clearTableEvent`. Only one event
+active per table at a time — if an event is already active when a phase fires,
+that phase is skipped.
+
+**The session timer does NOT pause during events.** Events continue to fire and
+tick through the `ending` phase (gated only on `gamePhase === 'done'`).
 
 **Physical events** — resolved at/around the table. Each pays via `rewardTable`
-(+20 mood, +5 stamina, green ✓ flash) plus earnings:
-- `drink_refill` 🥂 — prep a tray at the drink zone, deliver to the table
-  (`deliverTarget`). +150¥.
-- `ashtray` 🚬 — a **two-leg round trip**: tap E at the table to pick up the dirty
-  ashtray (`ashtrayPickup`; the event stays active, still showing 🚬) → empty it
-  at the trash zone (`barTrashReady`, sets `ashtrayClean`, no reward yet) → return
-  it to the **same** table (`ashtrayDeliver`, only when `o === ashtrayTable`).
-  Resolves on the return for +80¥. If the event expires/clears mid-fetch,
-  `dropAshtrayIfFor` auto-drops the carry.
+(`jumpBandUp(mood, 1)`, +5 stamina, green ✓ flash) plus earnings:
+- `drink_refill` 🥂 — prep a Guest Drink tray at the drink zone, deliver to the
+  table (`deliverTarget`). +150¥.
+- `ashtray` 🚬 — **two-leg round trip**: tap E at the table to pick up dirty
+  (`ashtrayPickup`; player icon → 🚬) → empty at trash zone (`barTrashReady`;
+  player icon → ✨, table icon → ✨) → return to **same** table (`ashtrayDeliver`).
+  Resolves on return for +80¥. `dropAshtrayIfFor` drops the carry if the event
+  clears mid-fetch.
 - `menu` 📋 — pick up at the menu zone, deliver to the table (`menuDeliver`). +80¥.
-- `cleaning` 🧹 — a **mid-session** tidy: stand at the occupied table and **hold E
-  for `CLEAN_EVENT_DURATION` (3s)** (`cleaningTarget`). +80¥. Release/walk away
-  cancels (event stays active). This is the **hold while the guest is seated** —
-  distinct from the dirty-table clean (`cleanTarget`, hold E 4s, after departure).
-  Both run through `updateBillAndClean`'s `keys['e']` else-if chain (bill > clean >
-  cleaning, mutually exclusive); cleaning needs no `handleE` branch since a
-  cleaning-event table matches none of handleE's tap actions.
-- Delivering a menu / ashtray to a non-matching table does nothing (item kept).
+- `cleaning` 🧹 — stand at the occupied table and **hold E for 3s**
+  (`cleaningTarget`). +80¥. Release/walk away cancels.
+- `ice` 🧊 — prep ice at the bar drink zone, carry to the event table
+  (`iceDeliver`), tap E. Reward: `jumpBandUp(mood, 1)` + +5 stamina + +80¥ + green
+  ✓ flash. Wrong-table delivery: nothing (item kept).
+- `ladies_glass` 🍷 — prep ladies glass at the bar, carry to the event table
+  (`ladiesGlassDeliver`), tap E. This is a free drink for the hostess: **no
+  earnings**; restores `LADIES_GLASS_STAMINA` (25) stamina to the serving hostess
+  (clamped to `STAMINA_MAX`); `jumpBandUp(mood, 1)` + green ✓ flash. Wrong-table
+  delivery: nothing (item kept).
 
-**Conversation events** (`stuck`, `bored`, `opportunity`) — `CONVO_EVENTS`. Tap E
-at the table (`convoTarget`) → `#convo-popup` with 3 topic buttons (correct
-`table.prefTopic` + 2 random wrong, shuffled). The popup is positioned **beside**
-the table (left, or flipped right if no room) so it never overlaps it. While open,
-`convoTable` freezes that table's mood/swings/event timer and blocks world input;
-the below-table glyph becomes the hostess's hint topic and the **centre** mood
-face becomes the client's **state** face (`drawClientState`, `STATE_EMOJI` by mood
-band, distinct from the normal mood faces). `resolveConvo`:
-- correct = picked == `prefTopic`; goodAff = picked ∈ `STATE_AFFINITY[moodState]`.
-- tier: both → **great**, exactly one → **good**, neither → **bad**.
-- `applyConvoOutcome`: standard great +35/+8/+120¥ (green ✓), good +20/+4/+60¥
-  (yellow ✓), bad −8/−3/0 (red ✗). `bored` doubles bad mood (−16).
-  `opportunity` is all-upside: great +50/+10/+200¥, good +20/+4/+60¥, bad
-  +5/0/+20¥ (no penalty). Flash via `flashTable` (`eventFlashColor`/`Symbol`).
-- Hint accuracy: preferred hostess always correct; else `HINT_ACCURACY[charm]`
-  chance of pointing at the correct topic (otherwise a shown wrong one).
-- Ignoring a conversation event still triggers the normal expiry penalty.
+### Heartbeat system (`updateHeartbeats`, `fireHeartbeat`)
+While a hostess is actively serving (status `'serving'`) and no event is active,
+the table rolls a mood swing every `HEARTBEAT_INTERVAL` (5s). The timer starts
+when the hostess arrives — **no immediate heartbeat on arrival**. It pauses (timer
+reset to null) whenever the per-table `guarded` condition holds (`!occupied ||
+billReady || dirty || abandoned || event` or no serving hostess) and restarts
+fresh at 5s when the guard releases (e.g. after `clearTableEvent`).
+`updateHeartbeats` has **no phase guard** — the per-table guards are the sole
+gate, so it runs naturally through `playing` and `ending` and idles in `done`
+(all tables resolved). Do NOT re-add a `playing`-only guard.
+
+Direction is favorability-weighted: `favorability = RANK_MULT[charm]*0.7 +
+stamina/100*0.3 + stageBonus` (stage bonus = `HEARTBEAT_STAGE_WEIGHT` per
+performing stage, capped at `HEARTBEAT_STAGE_CAP`); positive if
+`rand < favorability/2 + 0.05`. Magnitude is a random pull from a band whose width
+widens with the hostess's stat variance (balanced ≈5–10, spiky wider). A negative
+swing that lands at mood 0 calls `failTable` inline. The ↑/↓ arrow is armed
+directly here and also by `updateMoodFlash` on any band crossing.
 
 ### Table visuals
 A served table reads top-to-bottom: the **guest mood face** sits in the table's
-centre, always visible (`drawMoodEmoji`; danger pins 😡, the convo popup swaps in
-the state face). The serving hostess is **not** drawn at the table — the hostess
-draw loop skips `status === 'serving'` and `drawTableServer` prints her name (in
-her colour) just **below** the square instead; an active event replaces that name
-with its `EVENT_EMOJI`. There is no "OCCUPIED" text label any more (only `DIRTY`/
-`ABANDONED` tables keep a centre label). Whenever the centre mood face **changes
-band** (any source: swing, decay, event, stage boost) a green ↑ / red ↓ flashes
-to the **right** of the table for 2s (`drawSwingArrow`, armed and ticked in
-`updateMoodFlash`). The bill icon sits above-right when `billReady`.
+centre, always visible (`drawMoodEmoji`). The serving hostess is **not** drawn at
+the table — the hostess draw loop skips `status === 'serving'` and
+`drawTableServer` prints her name (in her colour) just **below** the square
+instead; an active event replaces that name with its `EVENT_EMOJI`. There is no
+"OCCUPIED" text label any more (only `DIRTY`/`ABANDONED` tables keep a centre
+label). Whenever the centre mood face **changes band** (swing, event, stage boost)
+a green ↑ / red ↓ flashes to the **right** of the table for 2s (`drawSwingArrow`,
+armed by `fireHeartbeat`/`updateMoodFlash`). The bill icon sits above-right when
+`billReady`.
 
-### Mood & danger
-- Decay rate: no hostess 1.0/s, hostess present 0.7/s, wrong hostess 1.4/s.
-- **Mood is frozen once the check is requested (`billReady`)**: decay, swings, and
-  the stage boost all skip `billReady` tables, so the bill reflects the mood at
-  check time and the emoji stops moving.
-- mood ≤ 20 → 15s danger window (`dangerTimer`); decay halts during it; a mood
-  recovery above 20 cancels it. Expiry → angry departure (dirty table, no bill).
-- mood hitting 0 outside danger → `abandoned` (playing) or `billReady` (ending).
-- **Swings** (`updateSwings`/`applySwing`): a served table (occupied, assigned
-  hostess, not bill/abandoned/dirty) swings its mood every `swingTimer` 8–14s.
-  Direction is weighted by `favorability = charm_mult*0.7 + stamina/100*0.3`
-  (positive if `rand < favorability/2 + 0.05`); magnitude is a random 5–12, mood
-  clamped 0–100. A swing trips the 3s emoji flash; the ↑ / red ↓ indicator is
-  **not** armed here — `updateMoodFlash` arms `swingArrowDir`/`swingArrowTimer`
-  (2s) whenever the displayed `moodEmoji` band changes between two consecutive
-  served frames (gated by `prevServed`/`prevMood` so seating's jump to
-  `queueMood` doesn't fire one), so decay-driven band crossings also surface it.
-- **Display**: mood is shown as an emoji face in the **centre** of the table
-  (`moodEmoji`/`drawMoodEmoji`), not a bar, and is **always visible** for a seated
-  table (occupied or `billReady`). The 0-100 value is kept internally; only the
-  glyph changes (😡 ≤20, 😟 ≤40, 😐 ≤60, 🙂 ≤80, 😄 else). In danger the angry
-  face is pinned and `drawDangerBorder` adds a pulsing red outline. During a
-  conversation popup the centre instead shows the client **state** face
-  (`STATE_EMOJI`), a distinct 5-glyph set.
+### Mood
+- Mood is a 0–100 value kept internally; only the emoji **band** is shown.
+  `moodBand`/`BAND_MIDDLES` split it into five bands (😡 ≤20, 😟 ≤40, 😐 ≤60,
+  🙂 ≤80, 😄 else). `jumpBandUp`/`jumpBandDown` move mood to a band's fixed middle
+  (10/30/50/70/90); overshooting the top snaps to 100, the bottom to 0.
+- **There is no continuous mood decay.** Mood changes only at discrete moments:
+  heartbeat swings (`fireHeartbeat`), event rewards (`rewardTable`, band up) and
+  event expiry (band down), the preferred-hostess arrival bump, and the initial
+  seating value (the guest's `queueMood`).
+- **Mood failure** (`failTable`, the only failure path): when mood reaches 0 the
+  guest leaves immediately — the table goes `dirty` (no bill) and the serving
+  hostess is released with a stamina drain. Applied inline by `fireHeartbeat` and
+  re-checked each frame as a safety net by `updateMood`, in both `playing` and
+  `ending`.
+- A `billReady` table is excluded from heartbeats and phase events (both guard on
+  it), so its mood naturally stops moving once the check is requested.
+- **Display**: the mood face is drawn in the **centre** of the table
+  (`moodEmoji`/`drawMoodEmoji`), always visible for a served table (occupied or
+  `billReady`). `moodFlashTimer` resurfaces the face for 3s after any discrete
+  change. The ↑/↓ band-change arrow is described under **Table visuals**.
 
 ### Entrance queue (queue mood)
 - Each queued guest carries its own `queueMood` (spawns random `QUEUE_MOOD_MIN..MAX`
@@ -307,19 +339,20 @@ to the **right** of the table for 2s (`drawSwingArrow`, armed and ticked in
   for triage.
 
 ### Guest timers & extends
-- `guestTimer`: patience before leaving with no hostess, or session length once served.
+- `guestTimer`: patience before leaving with no hostess assigned (random 25–40s),
+  or session countdown once served (`SESSION_DURATION` = 45s fixed).
+- The session timer runs continuously — **events do not pause it**.
 - Extend (playing only): chance = `min(EXTEND_CAP, base × moodMult × RANK_MULT[charm])`,
   base `EXTEND_BASE` (right hostess) / `EXTEND_WRONG` (wrong); `moodMult` by tier
   (mood ≤20 → 0 = auto-leave, ≤50 → 0.5, ≤80 → 1.0, else 1.3), capped at 80% →
-  +300¥, new timer.
+  +300¥, new 45s block. Extension also resets `sessionElapsed` and `firedPhases`
+  so the new block runs its own three phase-events.
 - Session end → `billReady = true`; hold E 2s to collect the bill
   (`500 × elegance × mood/100`), leaving the table `dirty`. Hold E 4s to clean.
 
 ### Drinks (sofas, and the `drink_refill` event)
-- The original table drink-order mechanic (`updateDrinkOrder`/`drinkOrderTable`)
-  was **removed** — it conflicted with the `drink_refill` table event, which now
-  covers table drinks. Tray prep at the bar's **drink zone** (`hasTray`) feeds
-  the `drink_refill` event (see **Table events**) and sofas.
+- Table drinks are handled by the `drink_refill` table event: Guest Drink tray
+  prep at the bar's **drink zone** feeds both that event and sofas.
 - Sofas: a seated sofa client rolls drink orders during a show (`drinkPending`,
   Allure-scaled); same bar→deliver flow pays `SOFA_DRINK_PAY × elegance`.
 
@@ -348,15 +381,16 @@ to the **right** of the table for 2s (`drawSwingArrow`, armed and ticked in
   placement; if you add new per-night fields, add them in `createObstacle` so they
   reset correctly.
 - **Close every overlay on transitions**: `startEndPhase()` and `startNextDay()`
-  must call `closeModal()`, `closeConvoPopup()`, `closeStagePrompt()` (and
+  must call `closeModal()`, `closeStagePrompt()`, `closeDrinkMenu()` (and
   `startNextDay` also `closeShop()`/`closeMgmt()`) to avoid stale popups.
 - **`createObstacle` per-type state**: only `table`/`stage`/`sofa` get runtime
-  fields; guard by `o.type` before touching them. Tables carry the event/topic
-  fields (`event`, `eventCooldown`, `eventFlash*`, `prefTopic`) — add new
+  fields; guard by `o.type` before touching them. Tables carry the event/phase
+  fields (`event`, `sessionElapsed`, `firedPhases`, `eventFlash*`) — add new
   per-night table fields here so they reset.
-- **Events fire only in `playing`**: `updateEvents` early-returns otherwise and
-  `startEndPhase` clears events. The `charm` **stat** survives (extends, swings,
-  conversation-hint accuracy) — only the old charm *minigame* was removed.
-- **A modal-blocking flag pairs everywhere**: `convoTable` (like `modalTable` /
-  `stagePromptStage`) must appear in the `getContext`/`handleE` gates, the
-  movement gate, and the Escape handler, or input leaks while the popup is open.
+- **Phase events run in both phases**: `updatePhaseEvents` is gated on
+  `gamePhase === 'done'` only — events fire and expire normally during `ending`.
+  Do NOT add a `playing`-only guard to this system.
+- **A modal-blocking flag pairs everywhere**: any popup/modal flag (`modalTable`,
+  `modalStage`, `stagePromptStage`, `drinkMenuOpen`) must appear in the
+  `getContext`/`handleE` gates, the movement gate, and the Escape handler, or
+  input leaks while the popup is open.
