@@ -344,6 +344,7 @@
   const HOSTESS_SPEED = 80;
   const SPAWN_INTERVAL  = 20;
   const PREP_DURATION   = 1.125;
+  const PREP_CANCEL_DIST = 32;  // one grid cell — walking this far from the spot cancels prep
   const BILL_DURATION   = 2;
   const CLEAN_DURATION  = 4;   // hold-E to clean a DIRTY (vacated) table
   const CLEAN_EVENT_DURATION = 3;   // hold-E to resolve a mid-session 'cleaning' event
@@ -553,7 +554,8 @@
   let modalStage      = null;   // stage whose hostess-picker modal is open
   let stagePromptStage = null;  // stage whose action prompt is open
   let prepProgress  = 0, prepLocked = false, prepType = 'tray';
-  let drinkMenuOpen = false, drinkTypeChosen = false;
+  let prepAnchorX   = 0, prepAnchorY = 0;   // where prep began; walking off cancels it
+  let drinkMenuOpen = false;
   // Drink-type carry items (mutually exclusive with each other).
   let hasTray = false, hasIce = false, hasLadiesGlass = false;
   // Non-drink carry items (one allowed alongside a drink item).
@@ -1194,8 +1196,8 @@
       btn.textContent = item.label;
       btn.onclick = () => {
         prepType = item.type;
-        drinkTypeChosen = true;
         closeDrinkMenu();
+        startPrep();
       };
       m.appendChild(btn);
     }
@@ -1338,7 +1340,7 @@
     queue = []; escorting = null;
     spawnTimer = SPAWN_INTERVAL; colorIdx = 0;
     earnings = 0;
-    prepProgress = 0; prepLocked = false; prepType = 'tray'; drinkTypeChosen = false;
+    prepProgress = 0; prepLocked = false; prepType = 'tray';
     hasTray = false; hasIce = false; hasLadiesGlass = false;
     drinkMenuOpen = false; closeDrinkMenu();
     hasMenu = false; hasAshtray = false; ashtrayTable = null; ashtrayClean = false;
@@ -1639,11 +1641,6 @@
 
     if (drinkDropReady) {
       hasTray = false; hasIce = false; hasLadiesGlass = false;
-      drinkTypeChosen = false;
-      return;
-    }
-    if (nearBar && drinkTypeChosen) {
-      prepLocked = true; prepProgress = 0; drinkTypeChosen = false;
       return;
     }
     if (nearBar) {
@@ -2035,18 +2032,29 @@
     }
   }
 
+  // Prep runs on its own once a drink is picked from the menu — it anchors to the
+  // spot the player chose from, and walking PREP_CANCEL_DIST away abandons it.
+  function startPrep() {
+    prepLocked = true; prepProgress = 0;
+    prepAnchorX = player.x; prepAnchorY = player.y;
+  }
+
+  function cancelPrep() {
+    prepLocked = false; prepProgress = 0;
+  }
+
   function updateBarPrep(dt) {
-    if (gamePhase === 'done') { prepLocked = false; prepProgress = 0; return; }
-    if (prepLocked) {
-      if (keys['e']) {
-        prepProgress += dt;
-        if (prepProgress >= PREP_DURATION) {
-          if (prepType === 'ice')          hasIce = true;
-          else if (prepType === 'ladies_glass') hasLadiesGlass = true;
-          else                             hasTray = true;
-          prepLocked = false; prepProgress = 0;
-        }
-      } else { prepLocked = false; prepProgress = 0; }
+    if (gamePhase === 'done') { cancelPrep(); return; }
+    if (!prepLocked) return;
+    if (Math.hypot(player.x - prepAnchorX, player.y - prepAnchorY) > PREP_CANCEL_DIST) {
+      cancelPrep(); return;
+    }
+    prepProgress += dt;
+    if (prepProgress >= PREP_DURATION) {
+      if (prepType === 'ice')               hasIce = true;
+      else if (prepType === 'ladies_glass') hasLadiesGlass = true;
+      else                                  hasTray = true;
+      cancelPrep();
     }
   }
 
@@ -2178,8 +2186,9 @@
       updateGuestTimers(dt);
     }
 
+    // Movement stays live during prep on purpose — walking away is how you cancel it.
     if (!modalTable && !modalStage && !stagePromptStage && !drinkMenuOpen &&
-        !shopOpen && !dragState && !prepLocked && gamePhase !== 'done') {
+        !shopOpen && !dragState && gamePhase !== 'done') {
       let dx = 0, dy = 0;
       if (keys['w']) dy -= 1;
       if (keys['s']) dy += 1;
@@ -2721,7 +2730,6 @@
       // action E will actually perform.
       const droppedItem = hasTray ? '🥂' : hasIce ? '🧊' : '🍷';
       const prompt = drinkDropReady        ? `E: set down ${droppedItem}`
-                   : nearBar && drinkTypeChosen ? 'E: prepare your choice'
                    : nearBar                ? 'E: drinks menu'
                    : iceDeliver        ? 'E: deliver ice'
                    : ladiesGlassDeliver ? 'E: serve ladies glass'
